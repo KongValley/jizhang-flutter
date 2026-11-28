@@ -1,0 +1,792 @@
+import 'dart:math';
+
+import 'package:flutter/widgets.dart';
+
+import 'models.dart';
+import 'persistence.dart';
+import 'stats.dart';
+import 'storage.dart';
+import 'utils.dart';
+
+const Object _patchUnset = Object();
+
+/// 全局状态管理：数据增删改、防抖持久化、损坏只读保护、周期账单到期入账
+class AppStore extends ChangeNotifier {
+  AppStore({
+    required this._adapter,
+    String Function()? todayProvider,
+    Duration debounceDuration = saveDebounceDuration,
+  }) : _todayProvider = todayProvider ?? todayKey {
+    try {
+      _data = loadData(_adapter);
+      _corrupted = false;
+    } on DataCorruptedException {
+      _data = seedData();
+      _corrupted = true;
+    }
+
+    _saver = DebouncedSaver(
+      write: (d) => saveData(_adapter, d),
+      delay: debounceDuration,
+      onResult: (ok) {
+        final nextFailed = !ok;
+        if (_saveFailed != nextFailed) {
+          _saveFailed = nextFailed;
+          if (!_disposed) {
+            notifyListeners();
+          }
+        }
+      },
+    );
+
+    if (!_corrupted) {
+      _processDueRecurring();
+    }
+  }
+
+  final StorageAdapter _adapter;
+  final String Function() _todayProvider;
+  late final DebouncedSaver _saver;
+
+  late AppData _data;
+  late bool _corrupted;
+  bool _saveFailed = false;
+  bool _disposed = false;
+
+  AppData get data => _data;
+
+  /// 本地数据损坏，已进入只读保护模式（禁止自动回写，防止覆盖用户原始备份）
+  bool get corrupted => _corrupted;
+
+  /// 最近一次落盘失败
+  bool get saveFailed => _saveFailed;
+
+  List<LedgerCategory> activeCategories(MoneyType type) =>
+      _data.categories.where((c) => c.type == type && !c.archived).toList();
+
+  List<Account> get activeAccounts =>
+      _data.accounts.where((a) => !a.archived).toList();
+
+  /// 周期账单待确认数量（含尚未生成待办的到期规则）
+  int dueCount([String? today]) {
+    final t = today ?? _todayProvider();
+    final pendingDues = _data.recurringDues
+        .where((d) => d.date.compareTo(t) <= 0)
+        .length;
+    final pendingRules = _data.recurring
+        .where(
+          (r) =>
+              r.enabled &&
+              !r.auto &&
+              r.nextDate.compareTo(t) <= 0 &&
+              (r.endDate == null ||
+                  r.endDate!.isEmpty ||
+                  r.nextDate.compareTo(r.endDate!) <= 0),
+        )
+        .length;
+    return pendingDues + pendingRules;
+  }
+
+  void _commit(AppData next, {bool scheduleSave = true}) {
+    _data = next;
+    if (scheduleSave && !_corrupted) {
+      _saver.schedule(_data);
+    }
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
+
+  void _patch(AppData Function(AppData d) fn) {
+    // 只读保护模式下拒绝所有常规修改，仅允许 replaceData / resetAll 解除只读
+    if (_corrupted) return;
+    final updated = fn(_data).copyWith(
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    _commit(updated);
+  }
+
+  /// 应用切后台/退出前强制把尚未落盘的改动写入磁盘
+  bool flushSave() {
+    if (_corrupted) return false;
+    return _saver.flush();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    if (!_corrupted) {
+      _saver.dispose();
+    } else {
+      _saver.cancel();
+    }
+    super.dispose();
+  }
+
+  /// 启动时处理到期周期账单（幂等键：sourceRuleId|date 与 ruleId|date）
+  void _processDueRecurring() {
+    final today = _todayProvider();
+    final dueKeys = {for (final d in _data.recurringDues) '${d.ruleId}|${d.date}'};
+    final postedKeys = {
+      for (final t in _data.transactions)
+        if (t.sourceRuleId != null && t.sourceRuleId!.isNotEmpty)
+          '${t.sourceRuleId}|${t.date}',
+    };
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final newTx = <LedgerTransaction>[];
+    final newDues = List<RecurringDue>.from(_data.recurringDues);
+    var changed = false;
+    var ruleChanged = false;
+
+    final recurring = _data.recurring.map((rule) {
+      if (!rule.enabled) return rule;
+      final res = dueInstances(rule, today: today);
+      final fresh = res.dates
+          .where((date) => !dueKeys.contains('${rule.id}|$date'))
+          .toList();
+      final hasEnd = rule.endDate != null && rule.endDate!.isNotEmpty;
+      final ended = hasEnd && res.nextDate.compareTo(rule.endDate!) > 0;
+      final progressed = rule.nextDate != res.nextDate || ended;
+      if (fresh.isEmpty) {
+        if (progressed) {
+          ruleChanged = true;
+          return rule.copyWith(
+            nextDate: res.nextDate,
+            enabled: ended ? false : rule.enabled,
+          );
+        }
+        return rule;
+      }
+      changed = true;
+      ruleChanged = true;
+      for (final date in fresh) {
+        final signKey = '${rule.id}|$date';
+        if (rule.auto) {
+          if (postedKeys.contains(signKey)) continue;
+          postedKeys.add(signKey);
+          newTx.add(
+            LedgerTransaction(
+              id: uid('t-'),
+              type: rule.type.toTxType,
+              amount: rule.amount,
+              categoryId: rule.categoryId,
+              accountId: rule.accountId,
+              note: rule.note.isNotEmpty ? rule.note : rule.name,
+              date: date,
+              sourceRuleId: rule.id,
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+        } else {
+          dueKeys.add(signKey);
+          newDues.add(
+            RecurringDue(
+              id: uid('d-'),
+              ruleId: rule.id,
+              date: date,
+              createdAt: now,
+            ),
+          );
+        }
+      }
+      return rule.copyWith(
+        nextDate: res.nextDate,
+        enabled: ended ? false : rule.enabled,
+      );
+    }).toList();
+
+    if (!changed && !ruleChanged) return;
+    _commit(
+      _data.copyWith(
+        transactions: newTx.isNotEmpty
+            ? [...newTx, ..._data.transactions]
+            : _data.transactions,
+        recurring: recurring,
+        recurringDues: newDues,
+        updatedAt: now,
+      ),
+    );
+  }
+
+  /* ---------------- 流水操作 ---------------- */
+
+  void addTransaction({
+    required TxType type,
+    required int amount,
+    required String categoryId,
+    required String accountId,
+    String? toAccountId,
+    required String note,
+    required String date,
+    String? sourceRuleId,
+  }) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final tx = LedgerTransaction(
+      id: uid('t-'),
+      type: type,
+      amount: amount,
+      categoryId: categoryId,
+      accountId: accountId,
+      toAccountId: toAccountId,
+      note: note,
+      date: date,
+      sourceRuleId: sourceRuleId,
+      createdAt: now,
+      updatedAt: now,
+    );
+    _patch((d) => d.copyWith(transactions: [tx, ...d.transactions]));
+  }
+
+  void updateTransaction(
+    String id, {
+    TxType? type,
+    int? amount,
+    String? categoryId,
+    String? accountId,
+    Object? toAccountId = _patchUnset,
+    String? note,
+    String? date,
+  }) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _patch(
+      (d) => d.copyWith(
+        transactions: d.transactions
+            .map((t) {
+              if (t.id != id) return t;
+              final nextType = type ?? t.type;
+              final nextTo = nextType == TxType.transfer
+                  ? (identical(toAccountId, _patchUnset)
+                        ? t.toAccountId
+                        : toAccountId as String?)
+                  : null;
+              return t.copyWith(
+                type: nextType,
+                amount: amount,
+                categoryId: categoryId,
+                accountId: accountId,
+                toAccountId: nextTo,
+                note: note,
+                date: date,
+                updatedAt: now,
+              );
+            })
+            .toList(),
+      ),
+    );
+  }
+
+  void deleteTransaction(String id) {
+    _patch(
+      (d) => d.copyWith(
+        transactions: d.transactions.where((t) => t.id != id).toList(),
+      ),
+    );
+  }
+
+  /// 余额校准：把账户余额对齐到目标值（分），返回是否产生了调整记录
+  bool reconcileAccount(String accountId, int targetBalance) {
+    if (_corrupted) return false;
+    Account? account;
+    for (final a in _data.accounts) {
+      if (a.id == accountId) {
+        account = a;
+        break;
+      }
+    }
+    if (account == null) return false;
+    final payload = adjustTransaction(
+      account,
+      _data.transactions,
+      targetBalance,
+      date: _todayProvider(),
+    );
+    if (payload == null) return false;
+    addTransaction(
+      type: TxType.adjust,
+      amount: payload.amount,
+      categoryId: '',
+      accountId: payload.accountId,
+      note: payload.note,
+      date: payload.date,
+    );
+    return true;
+  }
+
+  /* ---------------- 分类操作 ---------------- */
+
+  void addCategory({
+    required String name,
+    required String icon,
+    required String color,
+    required MoneyType type,
+  }) {
+    _patch(
+      (d) => d.copyWith(
+        categories: [
+          ...d.categories,
+          LedgerCategory(
+            id: uid('c-'),
+            name: name,
+            icon: icon,
+            color: color,
+            type: type,
+          ),
+        ],
+      ),
+    );
+  }
+
+  void updateCategory(
+    String id, {
+    String? name,
+    String? icon,
+    String? color,
+    MoneyType? type,
+    bool? archived,
+  }) {
+    _patch(
+      (d) => d.copyWith(
+        categories: d.categories
+            .map(
+              (c) => c.id == id
+                  ? c.copyWith(
+                      name: name,
+                      icon: icon,
+                      color: color,
+                      type: type,
+                      archived: archived,
+                    )
+                  : c,
+            )
+            .toList(),
+      ),
+    );
+  }
+
+  void deleteCategory(String id) {
+    _patch((d) {
+      final remainingRecurring =
+          d.recurring.where((r) => r.categoryId != id).toList();
+      final ruleIds = remainingRecurring.map((r) => r.id).toSet();
+      return d.copyWith(
+        categories: d.categories.where((c) => c.id != id).toList(),
+        // 连带清理引用该分类的预算 / 周期规则 / 待办 / 模板，避免悬空引用
+        budgets: d.budgets.where((b) => b.categoryId != id).toList(),
+        recurring: remainingRecurring,
+        recurringDues:
+            d.recurringDues.where((x) => ruleIds.contains(x.ruleId)).toList(),
+        templates: d.templates.where((t) => t.categoryId != id).toList(),
+      );
+    });
+  }
+
+  /* ---------------- 账户操作 ---------------- */
+
+  void addAccount({
+    required String name,
+    required AccountKind kind,
+    required AccountNature nature,
+    required int initialBalance,
+    int? dueDay,
+  }) {
+    _patch(
+      (d) => d.copyWith(
+        accounts: [
+          ...d.accounts,
+          Account(
+            id: uid('a-'),
+            name: name,
+            kind: kind,
+            nature: nature,
+            initialBalance: initialBalance,
+            dueDay: dueDay,
+          ),
+        ],
+      ),
+    );
+  }
+
+  void updateAccount(
+    String id, {
+    String? name,
+    AccountKind? kind,
+    AccountNature? nature,
+    int? initialBalance,
+    Object? dueDay = _patchUnset,
+    bool? archived,
+  }) {
+    _patch(
+      (d) => d.copyWith(
+        accounts: d.accounts
+            .map(
+              (a) => a.id == id
+                  ? a.copyWith(
+                      name: name,
+                      kind: kind,
+                      nature: nature,
+                      initialBalance: initialBalance,
+                      dueDay: identical(dueDay, _patchUnset)
+                          ? a.dueDay
+                          : dueDay as int?,
+                      archived: archived,
+                    )
+                  : a,
+            )
+            .toList(),
+      ),
+    );
+  }
+
+  void deleteAccount(String id) {
+    _patch((d) {
+      final remainingRecurring =
+          d.recurring.where((r) => r.accountId != id).toList();
+      final ruleIds = remainingRecurring.map((r) => r.id).toSet();
+      return d.copyWith(
+        accounts: d.accounts.where((a) => a.id != id).toList(),
+        // 连带清理引用该账户的计划 / 周期规则 / 待办 / 模板，避免留下悬空引用
+        debts: d.debts.where((p) => p.accountId != id).toList(),
+        recurring: remainingRecurring,
+        recurringDues:
+            d.recurringDues.where((x) => ruleIds.contains(x.ruleId)).toList(),
+        templates: d.templates.where((t) => t.accountId != id).toList(),
+      );
+    });
+  }
+
+  /* ---------------- 预算操作 ---------------- */
+
+  void setBudget(String month, String categoryId, int amount) {
+    _patch((d) {
+      Budget? existing;
+      final rest = <Budget>[];
+      for (final b in d.budgets) {
+        if (b.month == month && b.categoryId == categoryId) {
+          existing = b;
+        } else {
+          rest.add(b);
+        }
+      }
+      if (amount <= 0) return d.copyWith(budgets: rest);
+      return d.copyWith(
+        budgets: [
+          ...rest,
+          Budget(
+            id: existing?.id ?? uid('b-'),
+            month: month,
+            categoryId: categoryId,
+            amount: amount,
+          ),
+        ],
+      );
+    });
+  }
+
+  void removeBudget(String id) {
+    _patch(
+      (d) => d.copyWith(budgets: d.budgets.where((b) => b.id != id).toList()),
+    );
+  }
+
+  /* ---------------- 周期账单操作 ---------------- */
+
+  void addRecurring({
+    required String name,
+    required MoneyType type,
+    required int amount,
+    required String categoryId,
+    required String accountId,
+    required String note,
+    required RecurrenceRule rule,
+    required int interval,
+    required String nextDate,
+    int? anchorDay,
+    String? endDate,
+    required bool auto,
+    bool enabled = true,
+  }) {
+    final normalizedEnd =
+        (endDate != null && endDate.isNotEmpty) ? endDate : null;
+    _patch(
+      (d) => d.copyWith(
+        recurring: [
+          ...d.recurring,
+          RecurringRule(
+            id: uid('r-'),
+            name: name,
+            type: type,
+            amount: amount,
+            categoryId: categoryId,
+            accountId: accountId,
+            note: note,
+            rule: rule,
+            interval: interval,
+            nextDate: nextDate,
+            anchorDay: anchorDay,
+            endDate: normalizedEnd,
+            auto: auto,
+            enabled: enabled,
+            createdAt: DateTime.now().millisecondsSinceEpoch,
+          ),
+        ],
+      ),
+    );
+  }
+
+  void updateRecurring(
+    String id, {
+    String? name,
+    MoneyType? type,
+    int? amount,
+    String? categoryId,
+    String? accountId,
+    String? note,
+    RecurrenceRule? rule,
+    int? interval,
+    String? nextDate,
+    Object? anchorDay = _patchUnset,
+    Object? endDate = _patchUnset,
+    bool? auto,
+    bool? enabled,
+  }) {
+    _patch(
+      (d) => d.copyWith(
+        recurring: d.recurring
+            .map((r) {
+              if (r.id != id) return r;
+              final String? nextEnd;
+              if (identical(endDate, _patchUnset)) {
+                nextEnd = r.endDate;
+              } else {
+                final rawEnd = endDate as String?;
+                nextEnd = (rawEnd != null && rawEnd.isNotEmpty) ? rawEnd : null;
+              }
+              return r.copyWith(
+                name: name,
+                type: type,
+                amount: amount,
+                categoryId: categoryId,
+                accountId: accountId,
+                note: note,
+                rule: rule,
+                interval: interval,
+                nextDate: nextDate,
+                anchorDay: identical(anchorDay, _patchUnset)
+                    ? r.anchorDay
+                    : anchorDay as int?,
+                endDate: nextEnd,
+                auto: auto,
+                enabled: enabled,
+              );
+            })
+            .toList(),
+      ),
+    );
+  }
+
+  void deleteRecurring(String id) {
+    _patch((d) {
+      final remaining = d.recurring.where((r) => r.id != id).toList();
+      final ruleIds = remaining.map((r) => r.id).toSet();
+      return d.copyWith(
+        recurring: remaining,
+        recurringDues:
+            d.recurringDues.where((x) => ruleIds.contains(x.ruleId)).toList(),
+      );
+    });
+  }
+
+  /// 处理待确认周期账单：post = 入账，skip = 跳过
+  void resolveRecurringDue(String dueId, {required bool post}) {
+    _patch((d) {
+      RecurringDue? due;
+      for (final x in d.recurringDues) {
+        if (x.id == dueId) {
+          due = x;
+          break;
+        }
+      }
+      if (due == null) return d;
+      RecurringRule? rule;
+      for (final r in d.recurring) {
+        if (r.id == due.ruleId) {
+          rule = r;
+          break;
+        }
+      }
+      var transactions = d.transactions;
+      if (post && rule != null) {
+        final now = DateTime.now().millisecondsSinceEpoch;
+        transactions = [
+          LedgerTransaction(
+            id: uid('t-'),
+            type: rule.type.toTxType,
+            amount: rule.amount,
+            categoryId: rule.categoryId,
+            accountId: rule.accountId,
+            note: rule.note.isNotEmpty ? rule.note : rule.name,
+            date: due.date,
+            sourceRuleId: rule.id,
+            createdAt: now,
+            updatedAt: now,
+          ),
+          ...transactions,
+        ];
+      }
+      return d.copyWith(
+        transactions: transactions,
+        recurringDues: d.recurringDues.where((x) => x.id != dueId).toList(),
+      );
+    });
+  }
+
+  /* ---------------- 快捷模板操作 ---------------- */
+
+  void addTemplate({
+    required String label,
+    required MoneyType type,
+    required int amount,
+    required String categoryId,
+    required String accountId,
+    required String note,
+  }) {
+    _patch(
+      (d) => d.copyWith(
+        templates: [
+          ...d.templates,
+          QuickTemplate(
+            id: uid('q-'),
+            label: label,
+            type: type,
+            amount: amount,
+            categoryId: categoryId,
+            accountId: accountId,
+            note: note,
+            createdAt: DateTime.now().millisecondsSinceEpoch,
+          ),
+        ],
+      ),
+    );
+  }
+
+  void deleteTemplate(String id) {
+    _patch(
+      (d) => d.copyWith(
+        templates: d.templates.where((t) => t.id != id).toList(),
+      ),
+    );
+  }
+
+  /* ---------------- 还款计划操作 ---------------- */
+
+  void saveDebtPlan(
+    String accountId, {
+    required int principal,
+    required int monthlyPayment,
+    required double apr,
+    String? targetDate,
+  }) {
+    _patch((d) {
+      DebtPlan? existing;
+      for (final p in d.debts) {
+        if (p.accountId == accountId) {
+          existing = p;
+          break;
+        }
+      }
+      final next = DebtPlan(
+        id: existing?.id ?? uid('dp-'),
+        accountId: accountId,
+        principal: max(0, principal),
+        monthlyPayment: max(0, monthlyPayment),
+        apr: clampDouble(apr, 0, 100),
+        targetDate: targetDate,
+        createdAt: existing?.createdAt ?? DateTime.now().millisecondsSinceEpoch,
+      );
+      return d.copyWith(
+        debts: [...d.debts.where((p) => p.accountId != accountId), next],
+      );
+    });
+  }
+
+  void deleteDebtPlan(String accountId) {
+    _patch(
+      (d) => d.copyWith(
+        debts: d.debts.where((p) => p.accountId != accountId).toList(),
+      ),
+    );
+  }
+
+  /* ---------------- 设置与备份恢复 ---------------- */
+
+  void updateSettings({
+    ThemeModeSetting? theme,
+    bool? budgetReminder,
+    bool? overspendAlert,
+    List<String>? seenBadges,
+  }) {
+    _patch(
+      (d) => d.copyWith(
+        settings: d.settings.copyWith(
+          theme: theme,
+          budgetReminder: budgetReminder,
+          overspendAlert: overspendAlert,
+          seenBadges: seenBadges,
+        ),
+      ),
+    );
+  }
+
+  void markBadgesSeen(List<String> ids) {
+    if (ids.isEmpty) return;
+    _patch((d) {
+      final merged = {...d.settings.seenBadges, ...ids}.toList();
+      return d.copyWith(settings: d.settings.copyWith(seenBadges: merged));
+    });
+  }
+
+  void setTheme(ThemeModeSetting theme) {
+    updateSettings(theme: theme);
+  }
+
+  /// 恢复备份：解除只读保护并立即调度落盘
+  void replaceData(AppData next) {
+    _corrupted = false;
+    _saveFailed = false;
+    _commit(
+      next.copyWith(updatedAt: DateTime.now().millisecondsSinceEpoch),
+    );
+  }
+
+  void clearTransactions() {
+    _patch(
+      (d) => d.copyWith(
+        transactions: const [],
+        budgets: const [],
+        recurringDues: const [],
+      ),
+    );
+  }
+
+  /// 恢复默认数据：解除只读保护
+  void resetAll() {
+    _corrupted = false;
+    _saveFailed = false;
+    _commit(seedData());
+  }
+}
+
+class StoreScope extends InheritedNotifier<AppStore> {
+  const StoreScope({
+    super.key,
+    required AppStore store,
+    required super.child,
+  }) : super(notifier: store);
+
+  static AppStore of(BuildContext context) {
+    final scope = context.dependOnInheritedWidgetOfExactType<StoreScope>();
+    assert(scope != null, 'StoreScope.of() 必须在 StoreScope 内使用');
+    return scope!.notifier!;
+  }
+}
