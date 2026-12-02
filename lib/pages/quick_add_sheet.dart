@@ -560,6 +560,12 @@ class _QuickAddContentState extends State<_QuickAddContent> {
 
     final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
     final showCustomKeypad = keyboardInset == 0;
+    // 外层 showModalBottomSheet(useSafeArea: true) 与 _SheetPanel 的 SafeArea 会清零
+    // MediaQuery.paddingOf，因此需用 viewPaddingOf 扣除挖孔/手势条后再判断是否紧凑模式。
+    final usableHeight =
+        MediaQuery.sizeOf(context).height -
+        MediaQuery.viewPaddingOf(context).vertical;
+    final compact = usableHeight < 880;
 
     return Focus(
       focusNode: _sheetKeyFocus,
@@ -574,7 +580,7 @@ class _QuickAddContentState extends State<_QuickAddContent> {
           children: [
           // 顶部三态切换 + 关闭
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 2, 12, 6),
+            padding: EdgeInsets.fromLTRB(16, 2, 12, compact ? 2 : 6),
             child: Row(
               children: [
                 Expanded(
@@ -621,7 +627,10 @@ class _QuickAddContentState extends State<_QuickAddContent> {
 
           // 金额展示
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
+            padding: EdgeInsets.symmetric(
+              horizontal: 18,
+              vertical: compact ? 2 : 4,
+            ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.baseline,
               textBaseline: TextBaseline.alphabetic,
@@ -630,7 +639,7 @@ class _QuickAddContentState extends State<_QuickAddContent> {
                   '¥',
                   style: TextStyle(
                     color: colors.text3,
-                    fontSize: 22,
+                    fontSize: compact ? 20 : 22,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -642,7 +651,7 @@ class _QuickAddContentState extends State<_QuickAddContent> {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: _amount.isNotEmpty ? colors.text : colors.text3,
-                      fontSize: 34,
+                      fontSize: compact ? 30 : 34,
                       fontWeight: FontWeight.w700,
                       letterSpacing: -0.6,
                       fontFeatures: const [FontFeature.tabularFigures()],
@@ -655,7 +664,12 @@ class _QuickAddContentState extends State<_QuickAddContent> {
 
           // 备注与快速解析
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              compact ? 2 : 4,
+              16,
+              compact ? 6 : 8,
+            ),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
               decoration: BoxDecoration(
@@ -728,7 +742,7 @@ class _QuickAddContentState extends State<_QuickAddContent> {
           // 中间可滚动区域
           Flexible(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
+              padding: EdgeInsets.fromLTRB(16, 2, 16, compact ? 6 : 10),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -953,10 +967,10 @@ class _QuickAddContentState extends State<_QuickAddContent> {
                           ],
                         ),
                       ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 8),
                     ],
 
-                    // 分类网格（固定行高 76px，确保 320px 窄屏与字体放大不溢出）
+                    // 分类网格（固定行高 76px / 紧凑模式 68px，确保窄屏与字体放大不溢出）
                     if (categories.isEmpty && archivedCategory == null)
                       Text(
                         '还没有可用的分类，请到「我的 → 分类管理」中添加。',
@@ -967,11 +981,11 @@ class _QuickAddContentState extends State<_QuickAddContent> {
                         shrinkWrap: true,
                         physics: const NeverScrollableScrollPhysics(),
                         gridDelegate:
-                            const SliverGridDelegateWithFixedCrossAxisCount(
+                            SliverGridDelegateWithFixedCrossAxisCount(
                               crossAxisCount: 4,
-                              mainAxisSpacing: 8,
+                              mainAxisSpacing: compact ? 6 : 8,
                               crossAxisSpacing: 8,
-                              mainAxisExtent: 76,
+                              mainAxisExtent: compact ? 68 : 76,
                             ),
                         children: [
                           if (archivedCategory != null)
@@ -979,6 +993,7 @@ class _QuickAddContentState extends State<_QuickAddContent> {
                               category: archivedCategory,
                               label: '${archivedCategory.name}（已归档）',
                               selected: _categoryId == archivedCategory.id,
+                              compact: compact,
                               onTap: () => setState(
                                 () => _categoryId = archivedCategory.id,
                               ),
@@ -988,13 +1003,14 @@ class _QuickAddContentState extends State<_QuickAddContent> {
                               category: c,
                               label: c.name,
                               selected: _categoryId == c.id,
+                              compact: compact,
                               onTap: () => setState(() => _categoryId = c.id),
                             ),
                         ],
                       ),
                   ],
 
-                  const SizedBox(height: 12),
+                  SizedBox(height: compact ? 8 : 12),
 
                   if (!_isTransfer) ...[
                     _MetaRow(
@@ -1027,7 +1043,7 @@ class _QuickAddContentState extends State<_QuickAddContent> {
                               ),
                             ),
                     ),
-                    const SizedBox(height: 8),
+                    SizedBox(height: compact ? 6 : 8),
                   ],
 
                   _MetaRow(
@@ -1088,7 +1104,12 @@ class _QuickAddContentState extends State<_QuickAddContent> {
 
           // 底部数字键盘 + 提交按钮（软键盘弹起时收起自绘键盘，避免遮挡备注输入）
           Container(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              compact ? 8 : 10,
+              16,
+              compact ? 8 : 12,
+            ),
             decoration: BoxDecoration(
               color: colors.surface,
               border: Border(top: BorderSide(color: colors.line)),
@@ -1101,11 +1122,11 @@ class _QuickAddContentState extends State<_QuickAddContent> {
                     shrinkWrap: true,
                     physics: const NeverScrollableScrollPhysics(),
                     gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
+                        SliverGridDelegateWithFixedCrossAxisCount(
                           crossAxisCount: 3,
-                          mainAxisSpacing: 6,
+                          mainAxisSpacing: compact ? 5 : 6,
                           crossAxisSpacing: 6,
-                          mainAxisExtent: 44,
+                          mainAxisExtent: compact ? 40 : 44,
                         ),
                     children: [
                       for (final k in const [
@@ -1129,7 +1150,7 @@ class _QuickAddContentState extends State<_QuickAddContent> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 10),
+                  SizedBox(height: compact ? 8 : 10),
                 ],
                 AppButton(
                   label: saveLabel,
@@ -1214,12 +1235,14 @@ class _CategoryPickTile extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
+    this.compact = false,
   });
 
   final LedgerCategory category;
   final String label;
   final bool selected;
   final VoidCallback onTap;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -1233,7 +1256,10 @@ class _CategoryPickTile extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 140),
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+          padding: EdgeInsets.symmetric(
+            horizontal: 4,
+            vertical: compact ? 3 : 6,
+          ),
           decoration: BoxDecoration(
             color: selected ? colors.primarySoft : Colors.transparent,
             borderRadius: BorderRadius.circular(14),
@@ -1246,17 +1272,21 @@ class _CategoryPickTile extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Container(
-                width: 36,
-                height: 36,
+                width: compact ? 32 : 36,
+                height: compact ? 32 : 36,
                 decoration: BoxDecoration(
                   color: catColor.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Center(
-                  child: AppIcon(category.icon, size: 19, color: catColor),
+                  child: AppIcon(
+                    category.icon,
+                    size: compact ? 18 : 19,
+                    color: catColor,
+                  ),
                 ),
               ),
-              const SizedBox(height: 4),
+              SizedBox(height: compact ? 2 : 4),
               Text(
                 label,
                 maxLines: 1,

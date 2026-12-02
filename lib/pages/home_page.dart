@@ -245,7 +245,12 @@ class _HomePageState extends State<HomePage> {
     final greeting = greetingFor();
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 108),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        8,
+        16,
+        108 + MediaQuery.paddingOf(context).bottom,
+      ),
       children: [
         // 顶部栏
         SizedBox(

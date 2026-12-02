@@ -208,7 +208,12 @@ class _BudgetPageState extends State<BudgetPage> {
     if (summary.count == 0) footnote.write(' · 还没有记账');
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 108),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        8,
+        16,
+        108 + MediaQuery.paddingOf(context).bottom,
+      ),
       children: <Widget>[
         // 顶部栏
         SizedBox(

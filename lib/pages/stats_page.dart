@@ -73,7 +73,12 @@ class _StatsPageState extends State<StatsPage> {
     };
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 108),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        8,
+        16,
+        108 + MediaQuery.paddingOf(context).bottom,
+      ),
       children: <Widget>[
         // `.topbar`
         SizedBox(

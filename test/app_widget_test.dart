@@ -59,7 +59,7 @@ void main() {
               updatedAt: 1,
             ),
           ],
-          settings: base.settings.copyWith(seenBadges: ['first-tx']),
+          settings: base.settings.copyWith(seenBadges: ['first-tx', 'template']),
         ),
       );
       final store = AppStore(
@@ -158,5 +158,94 @@ void main() {
     }
 
     expect(find.textContaining('本地存储写入失败'), findsOneWidget);
+  });
+
+  testWidgets('红米 Turbo 4 Pro / K90 Max (1280×2772) 与 HyperOS 安全区布局无溢出', (
+    tester,
+  ) async {
+    addTearDown(tester.view.reset);
+    // 6.83 英寸 1.5K 屏幕（1280×2772）：覆盖 480dpi(3.0x) 与大号显示 520dpi(3.25x)
+    for (final dpr in const [3.0, 3.25]) {
+      tester.view.physicalSize = const Size(1280, 2772);
+      tester.view.devicePixelRatio = dpr;
+      tester.view.padding = FakeViewPadding(top: 42 * dpr, bottom: 24 * dpr);
+      tester.view.viewPadding = FakeViewPadding(
+        top: 42 * dpr,
+        bottom: 24 * dpr,
+      );
+
+      final adapter = InMemoryStorageAdapter();
+      final today = todayKey();
+      final base = seedData();
+      saveData(
+        adapter,
+        base.copyWith(
+          transactions: [
+            LedgerTransaction(
+              id: 't1',
+              type: TxType.expense,
+              amount: 3500,
+              categoryId: 'c-food',
+              accountId: 'a-wechat',
+              note: '午饭',
+              date: today,
+              createdAt: 1,
+              updatedAt: 1,
+            ),
+          ],
+          templates: [
+            QuickTemplate(
+              id: 'tpl-1',
+              label: '咖啡',
+              type: MoneyType.expense,
+              amount: 2800,
+              categoryId: 'c-food',
+              accountId: 'a-wechat',
+              note: '拿铁',
+              createdAt: 1,
+            ),
+          ],
+          settings: base.settings.copyWith(seenBadges: ['first-tx', 'template']),
+        ),
+      );
+      final store = AppStore(
+        adapter: adapter,
+        debounceDuration: const Duration(milliseconds: 10),
+      );
+
+      await tester.pumpWidget(
+        JizhangApp(store: store, fileIo: _NoopFileIo()),
+      );
+      await tester.pumpAndSettle();
+
+      // 主页切换四个标签与统计三个子视图均无溢出
+      await tester.tap(find.text('统计'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('资产负债'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('还款'));
+      await tester.pumpAndSettle();
+      for (final label in const ['预算', '我的', '明细']) {
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+
+      // 打开记一笔弹层，确认日期栏在 480dpi 与 520dpi 下均完全可见（不被键盘遮挡）
+      await tester.tap(find.bySemanticsLabel('记一笔'));
+      await tester.pumpAndSettle();
+      expect(find.text('记一笔支出'), findsOneWidget);
+      final sheet = find.bySemanticsLabel('记一笔');
+      final dateRect = tester.getRect(
+        find.descendant(of: sheet, matching: find.text('今天')),
+      );
+      final keypadRect = tester.getRect(
+        find.descendant(of: sheet, matching: find.text('1')),
+      );
+      expect(dateRect.bottom, lessThanOrEqualTo(keypadRect.top));
+      await tester.tap(find.byTooltip('关闭'));
+      await tester.pumpAndSettle();
+
+      store.dispose();
+    }
   });
 }

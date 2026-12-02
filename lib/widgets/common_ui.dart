@@ -533,6 +533,9 @@ class _AppButtonState extends State<AppButton> {
       style: TextButton.styleFrom(
         padding: EdgeInsets.zero,
         minimumSize: Size.zero,
+        tapTargetSize: widget.small
+            ? MaterialTapTargetSize.shrinkWrap
+            : MaterialTapTargetSize.padded,
         backgroundColor: background,
         foregroundColor: foreground,
         disabledBackgroundColor: colors.surface2,
@@ -598,10 +601,12 @@ class _AppButtonState extends State<AppButton> {
           boxShadow: filled && primary
               ? <BoxShadow>[
                   BoxShadow(
-                    color: const Color(0xFF4C6FFF).withValues(alpha: 0.95),
-                    offset: const Offset(0, 12),
-                    blurRadius: cssBlur(22),
-                    spreadRadius: -12,
+                    color: const Color(0xFF4C6FFF).withValues(
+                      alpha: widget.small ? 0.34 : 0.48,
+                    ),
+                    offset: Offset(0, widget.small ? 6 : 10),
+                    blurRadius: cssBlur(widget.small ? 14 : 22),
+                    spreadRadius: widget.small ? -4 : -10,
                   ),
                 ]
               : null,
