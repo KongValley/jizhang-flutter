@@ -18,11 +18,13 @@ import '../core/models.dart';
 import '../core/stats.dart';
 import '../core/storage.dart';
 import '../core/store.dart';
+import '../core/turso_sync.dart';
 import '../core/utils.dart';
 import '../core/version.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_icons.dart';
 import '../widgets/common_ui.dart';
+import 'sync_sheet.dart';
 import 'templates_sheets.dart';
 
 const List<FontFeature> _tabular = <FontFeature>[FontFeature.tabularFigures()];
@@ -237,6 +239,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) {
     final colors = context.colors;
     final store = StoreScope.of(context);
+    final syncService = SyncScope.maybeOf(context);
     final data = store.data;
 
     final badges = buildBadges(data);
@@ -667,10 +670,65 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ),
 
+        // 云同步
+        if (syncService != null)
+          _Section(
+            title: '云同步',
+            hint: 'Turso 私有库 · 本地优先',
+            child: AppCard(
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: <Widget>[
+                  Builder(
+                    builder: (BuildContext _) {
+                      final info = describeSyncState(syncService, colors);
+                      return _Row(
+                        icon: 'lock',
+                        iconColor: info.accent ?? colors.primary,
+                        iconBackground: (info.accent ?? colors.primary)
+                            .withValues(alpha: 0.12),
+                        title: info.title,
+                        sub: info.subtitle,
+                        trailing: buildSyncTrailingBadge(syncService, colors),
+                        chevron: true,
+                        onTap: () => showTursoSyncSheet(
+                          context,
+                          syncService: syncService,
+                        ),
+                      );
+                    },
+                  ),
+                  if (syncService.isConfigured) ...<Widget>[
+                    Divider(height: 1, color: colors.line),
+                    _Row(
+                      icon: 'restore',
+                      title: syncService.isSyncing ? '正在同步...' : '立即同步',
+                      sub: syncService.config.autoSync
+                          ? '已开启自动同步，可随时手动拉取/推送'
+                          : '手动将本地与云端保持同步',
+                      chevron: !syncService.isSyncing,
+                      onTap: syncService.isSyncing
+                          ? null
+                          : () => runInteractiveTursoSync(context, syncService),
+                    ),
+                  ],
+                  if (syncService.status == SyncStatus.conflict &&
+                      syncService.pendingConflict != null) ...<Widget>[
+                    Divider(height: 1, color: colors.line),
+                    SyncConflictNotice(
+                      onResolve: () =>
+                          runInteractiveTursoSync(context, syncService),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+
         // 数据
         _Section(
           title: '数据',
-          hint: '数据只存在这台设备上',
+          hint: '备份文件可随时恢复',
           child: AppCard(
             padding: EdgeInsets.zero,
             child: Column(

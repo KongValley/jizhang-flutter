@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/material.dart';
@@ -7,7 +8,9 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'core/file_io.dart';
 import 'core/insights.dart';
 import 'core/models.dart';
+import 'core/storage.dart';
 import 'core/store.dart';
+import 'core/turso_sync.dart';
 import 'core/utils.dart';
 import 'pages/achievements_sheets.dart';
 import 'pages/budget_page.dart';
@@ -15,6 +18,7 @@ import 'pages/home_page.dart';
 import 'pages/quick_add_sheet.dart';
 import 'pages/settings_page.dart';
 import 'pages/stats_page.dart';
+import 'pages/sync_sheet.dart';
 import 'pages/templates_sheets.dart';
 import 'theme/app_theme.dart';
 import 'widgets/common_ui.dart';
@@ -24,10 +28,12 @@ class JizhangApp extends StatefulWidget {
   const JizhangApp({
     super.key,
     required this.store,
+    this.syncService,
     this.fileIo = const NativeFileIo(),
   });
 
   final AppStore store;
+  final TursoSyncService? syncService;
   final FileIo fileIo;
 
   @override
@@ -39,6 +45,14 @@ class _JizhangAppState extends State<JizhangApp> with WidgetsBindingObserver {
   static final ThemeData _darkTheme = AppTheme.dark();
 
   late ThemeModeSetting _themeSetting;
+  TursoSyncService? _ownedSync;
+
+  TursoSyncService get _syncService =>
+      widget.syncService ??
+      (_ownedSync ??= TursoSyncService(
+        store: widget.store,
+        adapter: InMemoryStorageAdapter(),
+      ));
 
   @override
   void initState() {
@@ -46,13 +60,21 @@ class _JizhangAppState extends State<JizhangApp> with WidgetsBindingObserver {
     _themeSetting = widget.store.data.settings.theme;
     widget.store.addListener(_onStoreChanged);
     WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        unawaited(_syncService.syncIfAuto());
+      }
+    });
   }
 
   @override
   void didUpdateWidget(covariant JizhangApp oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.store != widget.store) {
+    if (oldWidget.store != widget.store ||
+        oldWidget.syncService != widget.syncService) {
       oldWidget.store.removeListener(_onStoreChanged);
+      _ownedSync?.dispose();
+      _ownedSync = null;
       _themeSetting = widget.store.data.settings.theme;
       widget.store.addListener(_onStoreChanged);
     }
@@ -68,17 +90,27 @@ class _JizhangAppState extends State<JizhangApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     widget.store.removeListener(_onStoreChanged);
+    _ownedSync?.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_syncService.syncIfAuto());
+      return;
+    }
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
       widget.store.flushSave();
+      if (_syncService.isConfigured &&
+          _syncService.config.autoSync &&
+          _syncService.config.dirty) {
+        unawaited(_syncService.syncNow());
+      }
     }
   }
 
@@ -101,7 +133,9 @@ class _JizhangAppState extends State<JizhangApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return StoreScope(
       store: widget.store,
-      child: MaterialApp(
+      child: SyncScope(
+        syncService: _syncService,
+        child: MaterialApp(
         title: '记账本',
         debugShowCheckedModeBanner: false,
         theme: _lightTheme,
@@ -131,6 +165,7 @@ class _JizhangAppState extends State<JizhangApp> with WidgetsBindingObserver {
           );
         },
         home: _AppShell(fileIo: widget.fileIo),
+        ),
       ),
     );
   }
@@ -224,6 +259,7 @@ class _AppShellState extends State<_AppShell> {
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
+    final syncService = SyncScope.maybeOf(context);
     final colors = context.colors;
     final isWide = MediaQuery.sizeOf(context).width >= 640;
     final dueCount = store.dueCount();
@@ -313,6 +349,13 @@ class _AppShellState extends State<_AppShell> {
                             danger: false,
                             text:
                                 '本地存储写入失败（可能空间已满），新的改动可能不会被保存。请先到「我的 → 备份为 JSON」导出备份。',
+                          ),
+                        if (syncService != null &&
+                            syncService.status == SyncStatus.conflict &&
+                            syncService.pendingConflict != null)
+                          SyncConflictNotice(
+                            onResolve: () =>
+                                runInteractiveTursoSync(context, syncService),
                           ),
                         Expanded(child: page),
                       ],

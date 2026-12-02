@@ -52,6 +52,7 @@ class AppStore extends ChangeNotifier {
   late bool _corrupted;
   bool _saveFailed = false;
   bool _disposed = false;
+  int _localRevision = 0;
 
   AppData get data => _data;
 
@@ -60,6 +61,9 @@ class AppStore extends ChangeNotifier {
 
   /// 最近一次落盘失败
   bool get saveFailed => _saveFailed;
+
+  /// 仅由本地用户改动 / 本地定时入账 / 备份恢复递增；云端拉取应用时不变，用于防回环同步
+  int get localRevision => _localRevision;
 
   List<LedgerCategory> activeCategories(MoneyType type) =>
       _data.categories.where((c) => c.type == type && !c.archived).toList();
@@ -87,8 +91,15 @@ class AppStore extends ChangeNotifier {
     return pendingDues + pendingRules;
   }
 
-  void _commit(AppData next, {bool scheduleSave = true}) {
+  void _commit(
+    AppData next, {
+    bool scheduleSave = true,
+    bool countAsLocalMutation = true,
+  }) {
     _data = next;
+    if (countAsLocalMutation) {
+      _localRevision += 1;
+    }
     if (scheduleSave && !_corrupted) {
       _saver.schedule(_data);
     }
@@ -757,6 +768,13 @@ class AppStore extends ChangeNotifier {
     _commit(
       next.copyWith(updatedAt: DateTime.now().millisecondsSinceEpoch),
     );
+  }
+
+  /// 应用云端同步拉取的数据：不递增 [localRevision]，避免触发自动回传
+  void applySyncedData(AppData next) {
+    if (_corrupted) return;
+    _saveFailed = false;
+    _commit(next, countAsLocalMutation: false);
   }
 
   void clearTransactions() {

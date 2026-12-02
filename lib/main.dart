@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'app.dart';
 import 'core/file_storage.dart';
 import 'core/store.dart';
+import 'core/turso_env.dart';
+import 'core/turso_sync.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -13,5 +15,11 @@ Future<void> main() async {
   }
   final adapter = await FileStorageAdapter.create();
   final store = AppStore(adapter: adapter);
-  runApp(JizhangApp(store: store));
+  final envConfig = await TursoEnvLoader.load();
+  final syncService = TursoSyncService(
+    store: store,
+    adapter: adapter,
+    envConfig: envConfig,
+  );
+  runApp(JizhangApp(store: store, syncService: syncService));
 }

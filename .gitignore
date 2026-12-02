@@ -49,5 +49,10 @@ app.*.map.json
 *.jks
 *.keystore
 
+# Local Turso / dev environment secrets
+.env
+.env.*
+!.env.example
+
 # Widget Preview related
 .widget_preview/
