@@ -24,6 +24,7 @@ import '../core/version.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_icons.dart';
 import '../widgets/common_ui.dart';
+import 'about_page.dart';
 import 'sync_sheet.dart';
 import 'templates_sheets.dart';
 
@@ -233,6 +234,10 @@ class _SettingsPageState extends State<SettingsPage> {
       subtitle: '修改图标名称、归档不常用的分类',
       builder: (BuildContext _) => _CategoryManager(initialTab: tab),
     );
+  }
+
+  void _openAbout() {
+    Navigator.of(context).push(AboutPage.route());
   }
 
   @override
@@ -790,14 +795,28 @@ class _SettingsPageState extends State<SettingsPage> {
         // 关于
         _Section(
           title: '关于',
+          hint: '作者与开源项目',
           child: AppCard(
             padding: EdgeInsets.zero,
             child: Column(
               children: <Widget>[
                 _Row(
+                  key: const Key('btn_open_about'),
+                  icon: 'info',
+                  iconColor: colors.primary,
+                  iconBackground: colors.primarySoft,
+                  title: '关于与开源',
+                  sub: '开发者 @KongValley · GitHub 主页与项目仓库',
+                  chevron: true,
+                  onTap: _openAbout,
+                ),
+                Divider(height: 1, color: colors.line),
+                _Row(
                   icon: 'receipt',
                   title: '记账本',
                   sub: '版本 $appVersion · 无需登录，无广告',
+                  chevron: true,
+                  onTap: _openAbout,
                 ),
                 Divider(height: 1, color: colors.line),
                 const _Row(
@@ -924,6 +943,7 @@ class _TextBtn extends StatelessWidget {
 /// `.row`：设置项一行（图标 + 标题/副标题 + 右侧数值 / 控件 / 箭头）
 class _Row extends StatelessWidget {
   const _Row({
+    super.key,
     required this.icon,
     required this.title,
     this.sub,

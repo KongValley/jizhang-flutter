@@ -536,7 +536,7 @@ class _AppButtonState extends State<AppButton> {
         tapTargetSize: widget.small
             ? MaterialTapTargetSize.shrinkWrap
             : MaterialTapTargetSize.padded,
-        backgroundColor: background,
+        backgroundColor: filled && primary ? Colors.transparent : background,
         foregroundColor: foreground,
         disabledBackgroundColor: colors.surface2,
         disabledForegroundColor: colors.text3,
@@ -565,7 +565,7 @@ class _AppButtonState extends State<AppButton> {
           child: Padding(
             padding: padding,
             child: Center(
-              widthFactor: 1,
+              widthFactor: widget.block ? null : 1,
               heightFactor: 1,
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -582,7 +582,7 @@ class _AppButtonState extends State<AppButton> {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                  if (widget.child != null) widget.child!,
+                  if (widget.child != null) Flexible(child: widget.child!),
                 ],
               ),
             ),
