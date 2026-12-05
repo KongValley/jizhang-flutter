@@ -73,13 +73,24 @@ android {
                 (System.getenv("CI") == "true")
             if (!hasReleaseSigning) {
                 if (requireSigning) {
-                    throw GradleException(
-                        "Release signing keystore not configured. Set android/key.properties or JIZHANG_KEYSTORE_*."
+                    val appProjectPath = project.path
+                    val releaseSigningTasks = Regex("""^(assemble|bundle|package|validateSigning|sign).*Release""")
+                    gradle.taskGraph.whenReady {
+                        val buildingRelease = allTasks.any { task ->
+                            task.project.path == appProjectPath &&
+                                releaseSigningTasks.containsMatchIn(task.name)
+                        }
+                        if (buildingRelease) {
+                            throw GradleException(
+                                "Release signing keystore not configured. Set android/key.properties or JIZHANG_KEYSTORE_*."
+                            )
+                        }
+                    }
+                } else {
+                    logger.warn(
+                        "WARNING: android/key.properties or JIZHANG_KEYSTORE_* is missing; falling back to debug signing."
                     )
                 }
-                logger.warn(
-                    "WARNING: android/key.properties or JIZHANG_KEYSTORE_* is missing; falling back to debug signing."
-                )
             }
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")
