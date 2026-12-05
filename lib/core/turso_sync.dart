@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/widgets.dart';
@@ -14,6 +15,30 @@ import 'utils.dart';
 export 'turso_env.dart' show defaultTursoDatabaseUrl;
 
 const String tursoSyncStorageKey = 'jizhang.turso.sync.v1';
+const String syncPayloadGzipPrefix = 'gz1:';
+
+/// 把账本快照编码为 `ledger_sync.payload` 存储文本。
+/// 当 gzip + base64 体积小于原始 JSON 时写入 `gz1:<base64>`，否则直接写入明文 JSON。
+String encodeSyncPayload(AppData data) {
+  final jsonStr = jsonEncode(data.toJson());
+  final gzBytes = gzip.encode(utf8.encode(jsonStr));
+  final encoded = '$syncPayloadGzipPrefix${base64Encode(gzBytes)}';
+  return encoded.length < jsonStr.length ? encoded : jsonStr;
+}
+
+/// 解码云端 `ledger_sync.payload`，同时兼容 `gz1:` 压缩快照与旧版明文 JSON。
+AppData decodeSyncPayload(String payloadRaw) {
+  final String jsonStr;
+  if (payloadRaw.startsWith(syncPayloadGzipPrefix)) {
+    final compressed = base64Decode(
+      payloadRaw.substring(syncPayloadGzipPrefix.length),
+    );
+    jsonStr = utf8.decode(gzip.decode(compressed));
+  } else {
+    jsonStr = payloadRaw;
+  }
+  return normalizeData(jsonDecode(jsonStr));
+}
 
 enum SyncStatus {
   unconfigured,
@@ -704,7 +729,7 @@ class TursoSyncService extends ChangeNotifier {
       if (remote == null) {
         final pushRev = store.localRevision;
         final now = DateTime.now().millisecondsSinceEpoch;
-        final payloadRaw = jsonEncode(store.data.toJson());
+        final payloadRaw = encodeSyncPayload(store.data);
         final inserted = await client.insertInitialSnapshot(
           updatedAt: now,
           deviceId: cfg.deviceId,
@@ -864,7 +889,7 @@ class TursoSyncService extends ChangeNotifier {
 
   AppData _decodeRemoteData(String payloadRaw) {
     try {
-      return normalizeData(jsonDecode(payloadRaw));
+      return decodeSyncPayload(payloadRaw);
     } catch (_) {
       throw const TursoException('云端账本数据格式异常，已保护本地数据不被覆盖');
     }
@@ -906,7 +931,7 @@ class TursoSyncService extends ChangeNotifier {
       nextRev: nextRev,
       updatedAt: now,
       deviceId: _config.deviceId,
-      payloadRaw: jsonEncode(payloadData.toJson()),
+      payloadRaw: encodeSyncPayload(payloadData),
     );
     if (_isStale(epoch)) return _cancelledOutcome;
     if (!ok) {

@@ -1,0 +1,20 @@
+# 统一仓库行尾约定，避免 Windows / Linux 跨平台 LF/CRLF 抖动
+* text=auto eol=lf
+
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.rc text eol=crlf
+*.sln text eol=crlf
+*.vcxproj text eol=crlf
+*.vcxproj.filters text eol=crlf
+
+*.png binary
+*.webp binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.otf binary
+*.ttf binary
+*.jar binary
+*.keystore binary
+*.jks binary

@@ -1025,6 +1025,93 @@ void main() {
       expect(resolved.kind, SyncOutcomeKind.pulled);
       expect(store.data.transactions.single.note, '云端最终版');
     });
+
+    test('gzip 压缩快照编码兼容旧版明文 JSON，且推送/拉取闭环可正确还原', () async {
+      final base = seedData();
+      final richData = base.copyWith(
+        transactions: List.generate(
+          30,
+          (i) => LedgerTransaction(
+            id: 'tx-gz-$i',
+            type: TxType.expense,
+            amount: 1000 + i * 50,
+            categoryId: 'c-food',
+            accountId: 'a-cash',
+            note: '工作餐记录 #$i',
+            date: '2026-03-${(i % 28 + 1).toString().padLeft(2, '0')}',
+            createdAt: 1000 + i,
+            updatedAt: 1000 + i,
+          ),
+        ),
+      );
+      final plainJson = jsonEncode(richData.toJson());
+      final encoded = encodeSyncPayload(richData);
+      expect(encoded.startsWith(syncPayloadGzipPrefix), isTrue);
+      expect(encoded.length, lessThan(plainJson.length));
+
+      // 新版压缩格式与旧版明文格式均应正确还原
+      final decodedGz = decodeSyncPayload(encoded);
+      final decodedPlain = decodeSyncPayload(plainJson);
+      expect(decodedGz.transactions, hasLength(30));
+      expect(decodedPlain.transactions, hasLength(30));
+      expect(decodedGz.transactions.last.note, '工作餐记录 #29');
+
+      // 端到端推送压缩载荷，并由新设备拉取还原
+      final server = _FakeTursoServer();
+      final adapterA = InMemoryStorageAdapter();
+      saveData(adapterA, richData);
+      final storeA = AppStore(adapter: adapterA);
+      final syncA = TursoSyncService(
+        store: storeA,
+        adapter: adapterA,
+        transport: server,
+      );
+      addTearDown(() {
+        syncA.dispose();
+        storeA.dispose();
+      });
+
+      await syncA.saveAndVerifyConfig(
+        databaseUrl: defaultTursoDatabaseUrl,
+        authToken: 'valid-token',
+        autoSync: false,
+      );
+      final pushRes = await syncA.syncNow();
+      expect(pushRes.kind, SyncOutcomeKind.pushed);
+      expect(server.row?.payloadRaw.startsWith(syncPayloadGzipPrefix), isTrue);
+
+      final adapterB = InMemoryStorageAdapter();
+      final storeB = AppStore(adapter: adapterB);
+      final syncB = TursoSyncService(
+        store: storeB,
+        adapter: adapterB,
+        transport: server,
+      );
+      addTearDown(() {
+        syncB.dispose();
+        storeB.dispose();
+      });
+
+      await syncB.saveAndVerifyConfig(
+        databaseUrl: defaultTursoDatabaseUrl,
+        authToken: 'valid-token',
+        autoSync: false,
+      );
+      final pullRes = await syncB.syncNow();
+      expect(pullRes.kind, SyncOutcomeKind.pulled);
+      expect(storeB.data.transactions, hasLength(30));
+
+      // 损坏的压缩前缀应被安全拒绝
+      server.row = TursoRemoteSnapshot(
+        rev: 2,
+        updatedAt: 999,
+        deviceId: 'bad-dev',
+        payloadRaw: '${syncPayloadGzipPrefix}not-valid-base64!!!',
+      );
+      final corruptRes = await syncB.syncNow();
+      expect(corruptRes.kind, SyncOutcomeKind.error);
+      expect(storeB.data.transactions, hasLength(30));
+    });
   });
 }
 

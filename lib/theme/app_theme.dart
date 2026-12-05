@@ -8,6 +8,22 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+/// 构造随主题明暗同步的透明边到边系统栏样式。
+SystemUiOverlayStyle systemUiOverlayStyleFor(Brightness brightness) {
+  final bool isDark = brightness == Brightness.dark;
+  return SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+    statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
+    systemNavigationBarColor: Colors.transparent,
+    systemNavigationBarDividerColor: Colors.transparent,
+    systemNavigationBarIconBrightness:
+        isDark ? Brightness.light : Brightness.dark,
+    systemNavigationBarContrastEnforced: false,
+  );
+}
 
 /// 解析十六进制颜色（`#rgb` / `#rrggbb` / `#aarrggbb`，`#` 可省略，大小写不敏感）。
 ///
@@ -530,6 +546,9 @@ class AppTheme {
         elevation: 0,
         scrolledUnderElevation: 0,
         foregroundColor: colors.text,
+        systemOverlayStyle: systemUiOverlayStyleFor(
+          dark ? Brightness.dark : Brightness.light,
+        ),
         titleTextStyle: TextStyle(
           color: colors.text,
           fontSize: 17,

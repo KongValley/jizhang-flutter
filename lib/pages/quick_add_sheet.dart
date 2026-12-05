@@ -788,7 +788,13 @@ class _QuickAddContentState extends State<_QuickAddContent> {
                               ? '添加备注（可选）'
                               : _isAdjust
                               ? '添加调账说明（可选）'
-                              : '备注，也可输入“早餐 12”后回车',
+                              : switch (Theme.of(context).platform) {
+                                  TargetPlatform.windows ||
+                                  TargetPlatform.macOS ||
+                                  TargetPlatform.linux =>
+                                    '备注，也可输入“早餐 12”后回车',
+                                  _ => '备注，如“早餐 12”点 ⚡ 解析',
+                                },
                           hintStyle: TextStyle(
                             color: colors.text3,
                             fontSize: 13,

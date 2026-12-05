@@ -19,6 +19,7 @@ import 'package:jizhang_app/core/utils.dart';
 import 'package:jizhang_app/pages/balance_view.dart';
 import 'package:jizhang_app/pages/budget_page.dart';
 import 'package:jizhang_app/pages/debt_page.dart';
+import 'package:jizhang_app/pages/flow_view.dart';
 import 'package:jizhang_app/pages/home_page.dart';
 import 'package:jizhang_app/pages/quick_add_sheet.dart';
 import 'package:jizhang_app/pages/settings_page.dart';
@@ -675,7 +676,10 @@ void main() {
       );
       final adapter = InMemoryStorageAdapter();
       saveData(adapter, data);
-      final store = AppStore(adapter: adapter);
+      final store = AppStore(
+        adapter: adapter,
+        debounceDuration: const Duration(milliseconds: 10),
+      );
       addTearDown(store.dispose);
 
       await tester.pumpWidget(
@@ -727,7 +731,10 @@ void main() {
       );
       final adapter = InMemoryStorageAdapter();
       saveData(adapter, data);
-      final store = AppStore(adapter: adapter);
+      final store = AppStore(
+        adapter: adapter,
+        debounceDuration: const Duration(milliseconds: 10),
+      );
       addTearDown(store.dispose);
 
       await tester.pumpWidget(
@@ -797,7 +804,10 @@ void main() {
       );
       final adapter = InMemoryStorageAdapter();
       saveData(adapter, data);
-      final store = AppStore(adapter: adapter);
+      final store = AppStore(
+        adapter: adapter,
+        debounceDuration: const Duration(milliseconds: 10),
+      );
       addTearDown(store.dispose);
 
       await tester.pumpWidget(
@@ -879,7 +889,10 @@ void main() {
       );
       final adapter = InMemoryStorageAdapter();
       saveData(adapter, data);
-      final store = AppStore(adapter: adapter);
+      final store = AppStore(
+        adapter: adapter,
+        debounceDuration: const Duration(milliseconds: 10),
+      );
       addTearDown(store.dispose);
 
       await tester.pumpWidget(
@@ -966,7 +979,10 @@ void main() {
       );
       final adapter = InMemoryStorageAdapter();
       saveData(adapter, data);
-      final store = AppStore(adapter: adapter);
+      final store = AppStore(
+        adapter: adapter,
+        debounceDuration: const Duration(milliseconds: 10),
+      );
       addTearDown(store.dispose);
 
       // 1) 余额校准：透支资产与溢缴负债打开时均保持 diff == 0
@@ -1267,7 +1283,10 @@ void main() {
           ],
         ),
       );
-      final store = AppStore(adapter: adapter);
+      final store = AppStore(
+        adapter: adapter,
+        debounceDuration: const Duration(milliseconds: 10),
+      );
       addTearDown(store.dispose);
 
       await tester.pumpWidget(
@@ -1371,7 +1390,10 @@ void main() {
           ],
         ),
       );
-      final store = AppStore(adapter: adapter);
+      final store = AppStore(
+        adapter: adapter,
+        debounceDuration: const Duration(milliseconds: 10),
+      );
       addTearDown(store.dispose);
 
       await tester.pumpWidget(
@@ -1430,7 +1452,10 @@ void main() {
           ],
         ),
       );
-      final store = AppStore(adapter: adapter);
+      final store = AppStore(
+        adapter: adapter,
+        debounceDuration: const Duration(milliseconds: 10),
+      );
       addTearDown(store.dispose);
 
       await tester.pumpWidget(
@@ -1498,7 +1523,10 @@ void main() {
           ],
         ),
       );
-      final store = AppStore(adapter: adapter);
+      final store = AppStore(
+        adapter: adapter,
+        debounceDuration: const Duration(milliseconds: 10),
+      );
       addTearDown(store.dispose);
 
       await tester.pumpWidget(
@@ -1567,7 +1595,10 @@ void main() {
           ],
         ),
       );
-      final store = AppStore(adapter: adapter);
+      final store = AppStore(
+        adapter: adapter,
+        debounceDuration: const Duration(milliseconds: 10),
+      );
       addTearDown(store.dispose);
 
       await tester.pumpWidget(
@@ -1595,6 +1626,212 @@ void main() {
       expect(find.text('还款日已保存'), findsNothing);
       expect(find.textContaining('请修改还款日'), findsOneWidget);
       await _settleToasts(tester);
+    });
+  });
+
+  group('v1.3.9 优化回归测试', () {
+    testWidgets('负资产与负结余不再显示 ¥-26，空图表刻度不再显示 ¥0.01', (tester) async {
+      expect(computeChartScale(0).maxLabel, '¥0');
+      expect(computeChartScale(-2550).maxLabel, '¥0');
+      expect(computeChartScale(1).maxLabel, '¥0.01');
+
+      tester.view.physicalSize = const Size(420, 860);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final month = currentMonth();
+      final adapter = InMemoryStorageAdapter();
+      saveData(
+        adapter,
+        seedData().copyWith(
+          accounts: const [
+            Account(
+              id: 'a-cash',
+              name: '现金',
+              kind: AccountKind.cash,
+              nature: AccountNature.asset,
+              initialBalance: 0,
+            ),
+          ],
+          transactions: [
+            LedgerTransaction(
+              id: 't-neg',
+              type: TxType.expense,
+              amount: 2550,
+              categoryId: 'c-food',
+              accountId: 'a-cash',
+              note: '咖啡',
+              date: '$month-05',
+              createdAt: 100,
+              updatedAt: 100,
+            ),
+          ],
+        ),
+      );
+      final store = AppStore(
+        adapter: adapter,
+        debounceDuration: const Duration(milliseconds: 10),
+      );
+      addTearDown(store.dispose);
+
+      await tester.pumpWidget(
+        _wrapWithStore(
+          store,
+          SingleChildScrollView(child: BalanceView(month: month)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('¥-'), findsNothing);
+      expect(find.text('-¥26'), findsAtLeastNWidgets(1));
+
+      await tester.pumpWidget(
+        _wrapWithStore(
+          store,
+          SingleChildScrollView(
+            child: FlowView(
+              month: month,
+              onOpenRecap: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('¥-'), findsNothing);
+      expect(find.text('1 笔记录 · 净支出 ¥26'), findsOneWidget);
+      expect(find.text('-¥25.50'), findsAtLeastNWidgets(1));
+
+      // 设总预算 20 元，25.50 元支出超过预算后显示“超支”
+      store.setBudget(month, 'all', 2000);
+      store.flushSave();
+      await tester.pumpAndSettle();
+      expect(find.text('1 笔记录 · 超支 ¥6'), findsOneWidget);
+    });
+
+    testWidgets('HomePage 跨月搜索开关可切换至全部月份并查出历史记录', (tester) async {
+      tester.view.physicalSize = const Size(420, 860);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final adapter = InMemoryStorageAdapter();
+      saveData(
+        adapter,
+        seedData().copyWith(
+          transactions: const [
+            LedgerTransaction(
+              id: 't-cur',
+              type: TxType.expense,
+              amount: 1800,
+              categoryId: 'c-food',
+              accountId: 'a-cash',
+              note: '本月拿铁',
+              date: '2026-03-10',
+              createdAt: 200,
+              updatedAt: 200,
+            ),
+            LedgerTransaction(
+              id: 't-old',
+              type: TxType.expense,
+              amount: 32000,
+              categoryId: 'c-food',
+              accountId: 'a-cash',
+              note: '跨月体检',
+              date: '2026-01-15',
+              createdAt: 100,
+              updatedAt: 100,
+            ),
+          ],
+        ),
+      );
+      final store = AppStore(
+        adapter: adapter,
+        debounceDuration: const Duration(milliseconds: 10),
+      );
+      addTearDown(store.dispose);
+
+      await tester.pumpWidget(
+        _wrapWithStore(
+          store,
+          HomePage(
+            month: '2026-03',
+            onMonthChange: (_) {},
+            onEdit: (_) {},
+            onAdd: ([QuickMode mode = QuickMode.expense]) {},
+            onQuickAdd: (_) {},
+            onManageTemplates: () {},
+            onOpenAchievements: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('搜索'));
+      await tester.pumpAndSettle();
+      expect(find.text('仅本月'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), '体检');
+      await tester.pumpAndSettle();
+      expect(find.text('跨月体检'), findsNothing);
+      expect(find.text('没有找到匹配的记录'), findsOneWidget);
+
+      await tester.tap(find.text('仅本月'));
+      await tester.pumpAndSettle();
+      expect(find.text('全部月份'), findsOneWidget);
+      expect(find.text('跨月体检'), findsOneWidget);
+    });
+
+    testWidgets('QuickAddSheet 备注提示随桌面与移动平台区分，暗黑模式系统栏对比度正确', (
+      tester,
+    ) async {
+      final darkOverlay = systemUiOverlayStyleFor(Brightness.dark);
+      expect(darkOverlay.statusBarIconBrightness, Brightness.light);
+      expect(darkOverlay.systemNavigationBarIconBrightness, Brightness.light);
+      expect(
+        AppTheme.dark().appBarTheme.systemOverlayStyle,
+        darkOverlay,
+      );
+
+      tester.view.physicalSize = const Size(500, 960);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final adapter = InMemoryStorageAdapter();
+      saveData(adapter, seedData());
+      final store = AppStore(
+        adapter: adapter,
+        debounceDuration: const Duration(milliseconds: 10),
+      );
+      addTearDown(store.dispose);
+
+      Widget quickAddHost(TargetPlatform platform) {
+        return StoreScope(
+          store: store,
+          child: MaterialApp(
+            theme: AppTheme.light().copyWith(platform: platform),
+            locale: const Locale('zh', 'CN'),
+            supportedLocales: const <Locale>[Locale('zh', 'CN')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => ElevatedButton(
+                  onPressed: () => showQuickAddSheet(context),
+                  child: const Text('打开记账'),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      await tester.pumpWidget(quickAddHost(TargetPlatform.android));
+      await tester.tap(find.text('打开记账'));
+      await tester.pumpAndSettle();
+      expect(find.text('备注，如“早餐 12”点 ⚡ 解析'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(quickAddHost(TargetPlatform.windows));
+      await tester.tap(find.text('打开记账'));
+      await tester.pumpAndSettle();
+      expect(find.text('备注，也可输入“早餐 12”后回车'), findsOneWidget);
     });
   });
 }

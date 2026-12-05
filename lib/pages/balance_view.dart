@@ -214,7 +214,7 @@ class _BalanceViewState extends State<BalanceView> {
                         child: _WorthSplit(
                           dotColor: colors.chartAsset,
                           label: '总资产',
-                          value: yuan(snapshot.assets, decimals: 0),
+                          value: signedYuan(snapshot.assets, decimals: 0),
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -301,7 +301,7 @@ class _BalanceViewState extends State<BalanceView> {
                   const SizedBox(width: 10),
                   Flexible(
                     child: Text(
-                      yuan(snapshot.assets, decimals: 0),
+                      signedYuan(snapshot.assets, decimals: 0),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.right,
@@ -423,7 +423,7 @@ class _BalanceViewState extends State<BalanceView> {
               BalanceTrendChart(data: points),
               const SizedBox(height: 10),
               Text(
-                '净资产 ${yuan(snapshot.net, decimals: 0)}，较 ${_months - 1} 个月前${diffLong >= 0 ? '增加' : '减少'} ${yuan(diffLong.abs(), decimals: 0)}'
+                '净资产 ${signedYuan(snapshot.net, decimals: 0)}，较 ${_months - 1} 个月前${diffLong >= 0 ? '增加' : '减少'} ${yuan(diffLong.abs(), decimals: 0)}'
                 '${base.net != 0 ? '（${_pct1(diffLong, base.net)}%）' : ''}',
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
@@ -599,7 +599,7 @@ class _WorthRow extends StatelessWidget {
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 120),
                     child: Text(
-                      smartYuan(balance),
+                      signedSmartYuan(balance),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.right,

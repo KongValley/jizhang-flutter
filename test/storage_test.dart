@@ -392,6 +392,12 @@ void main() {
       expect(formatMoney(149, decimals: 0), '1');
       expect(formatMoney(150, decimals: 0), '2');
       expect(formatMoney(-150, decimals: 0), '-2');
+      expect(signedYuan(-2550, decimals: 0), '-¥26');
+      expect(signedYuan(-40, decimals: 0), '¥0');
+      expect(signedYuan(-50, decimals: 0), '-¥1');
+      expect(signedSmartYuan(-2550), '-¥25.50');
+      expect(signedSmartYuan(-150000), '-¥1,500');
+      expect(signedSmartYuan(150000), '¥1,500');
     });
 
     test('normalizeData 拒绝缺少转入账户或转出等于转入的转账记录，并钳制超大金额', () {

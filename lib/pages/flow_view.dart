@@ -198,6 +198,15 @@ class _FlowViewState extends State<FlowView> {
 
     final String today = todayKey();
     final List<FixedItem> fixedItems = fixed.items.take(5).toList();
+    final Budget? monthBudget = findBudget(data.budgets, month, 'all');
+    final String netText;
+    if (monthBudget != null && summary.expense > monthBudget.amount) {
+      netText = '超支 ${yuan(summary.expense - monthBudget.amount, decimals: 0)}';
+    } else if (summary.net >= 0) {
+      netText = '结余 ${yuan(summary.net, decimals: 0)}';
+    } else {
+      netText = '净支出 ${yuan(-summary.net, decimals: 0)}';
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -207,8 +216,7 @@ class _FlowViewState extends State<FlowView> {
         if (summary.count > 0)
           _RecapBanner(
             title: '${monthLabel(month)}小结',
-            subtitle:
-                '${summary.count} 笔记录 · ${summary.net >= 0 ? '结余 ${yuan(summary.net, decimals: 0)}' : '超支 ${yuan(-summary.net, decimals: 0)}'}',
+            subtitle: '${summary.count} 笔记录 · $netText',
             onTap: widget.onOpenRecap,
           ),
 
@@ -1602,7 +1610,7 @@ class _AnnualCard extends StatelessWidget {
               Expanded(
                 child: _AnnualTile(
                   label: '结余',
-                  value: smartYuan(annual.net),
+                  value: signedSmartYuan(annual.net),
                   valueColor: annual.net >= 0 ? colors.income : colors.danger,
                 ),
               ),

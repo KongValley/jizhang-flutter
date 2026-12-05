@@ -172,11 +172,17 @@ String smartYuan(num cents) =>
     yuan(cents, decimals: cents.abs() >= 100000 ? 0 : 2);
 
 /// -¥1,234.00（符号在货币符号前）
-String signedYuan(num cents) {
+String signedYuan(num cents, {int decimals = 2}) {
   final rounded = cents.round();
-  final sign = rounded < 0 ? '-' : '';
-  return '$sign¥${formatMoney(rounded.abs())}';
+  final formatted = formatMoney(rounded.abs(), decimals: decimals);
+  final hasNonZero = formatted.codeUnits.any((c) => c >= 49 && c <= 57);
+  final sign = rounded < 0 && hasNonZero ? '-' : '';
+  return '$sign¥$formatted';
 }
+
+/// 智能小数带符号金额（大额省略小数，小额保留两位）
+String signedSmartYuan(num cents) =>
+    signedYuan(cents, decimals: cents.abs() >= 100000 ? 0 : 2);
 
 /// 图表用紧凑金额：¥1.2万
 String compactYuan(num cents) {

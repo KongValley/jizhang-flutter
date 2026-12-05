@@ -98,6 +98,7 @@ class _HomeSnapshot {
 
 class _HomePageState extends State<HomePage> {
   bool _searchOpen = false;
+  bool _searchAllMonths = false;
   final TextEditingController _searchCtrl = TextEditingController();
   String _search = '';
   String _accountFilter = 'all';
@@ -274,9 +275,11 @@ class _HomePageState extends State<HomePage> {
         ? _accountFilter
         : 'all';
 
+    final List<LedgerTransaction> searchSource =
+        _searchOpen && _searchAllMonths ? data.transactions : monthTx;
     final q = _search.trim().toLowerCase();
     final filtered = sortTx(
-      monthTx.where((t) {
+      searchSource.where((t) {
         if (effectiveAccountFilter != 'all' &&
             t.accountId != effectiveAccountFilter &&
             t.toAccountId != effectiveAccountFilter) {
@@ -415,6 +418,7 @@ class _HomePageState extends State<HomePage> {
                           if (!_searchOpen) {
                             _searchCtrl.clear();
                             _search = '';
+                            _searchAllMonths = false;
                           }
                         });
                       },
@@ -463,7 +467,9 @@ class _HomePageState extends State<HomePage> {
                       enabledBorder: InputBorder.none,
                       focusedBorder: InputBorder.none,
                       contentPadding: const EdgeInsets.symmetric(vertical: 6),
-                      hintText: '搜索备注、分类、账户或金额',
+                      hintText: _searchAllMonths
+                          ? '搜全部月份备注、分类、账户或金额'
+                          : '搜索备注、分类、账户或金额',
                       hintStyle: TextStyle(color: colors.text3, fontSize: 13.5),
                     ),
                   ),
@@ -488,6 +494,51 @@ class _HomePageState extends State<HomePage> {
                       ),
                     ),
                   ),
+                const SizedBox(width: 4),
+                Tooltip(
+                  message: _searchAllMonths
+                      ? '当前搜索全部月份，点击切回本月'
+                      : '点击搜索全部月份记录',
+                  excludeFromSemantics: true,
+                  child: Semantics(
+                    button: true,
+                    toggled: _searchAllMonths,
+                    label: _searchAllMonths ? '范围：全部月份' : '范围：仅本月',
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () =>
+                          setState(() => _searchAllMonths = !_searchAllMonths),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 160),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _searchAllMonths
+                              ? colors.primarySoft
+                              : colors.surface2,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: _searchAllMonths
+                                ? colors.primary.withValues(alpha: 0.35)
+                                : colors.line,
+                          ),
+                        ),
+                        child: Text(
+                          _searchAllMonths ? '全部月份' : '仅本月',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: _searchAllMonths
+                                ? colors.primary
+                                : colors.text2,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -908,9 +959,15 @@ class _HomePageState extends State<HomePage> {
                     : 'receipt',
                 title: _search.isNotEmpty || effectiveAccountFilter != 'all'
                     ? '没有找到匹配的记录'
-                    : '这个月还没有账单',
+                    : (_searchOpen && _searchAllMonths
+                          ? '还没有记账记录'
+                          : '这个月还没有账单'),
                 hint: _search.isNotEmpty || effectiveAccountFilter != 'all'
-                    ? '换个关键词或账户试试'
+                    ? (_searchAllMonths
+                          ? '已搜索全部月份，换个关键词或账户试试'
+                          : (_searchOpen
+                                ? '当前仅搜本月，可点击“全部月份”或换个关键词'
+                                : '换个关键词或账户试试'))
                     : '记下第一笔，给这个月留个开头',
                 action: _search.isNotEmpty || effectiveAccountFilter != 'all'
                     ? '清除筛选'
@@ -921,6 +978,7 @@ class _HomePageState extends State<HomePage> {
                     setState(() {
                       _search = '';
                       _accountFilter = 'all';
+                      _searchAllMonths = false;
                     });
                   } else {
                     widget.onAdd();

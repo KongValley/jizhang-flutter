@@ -192,6 +192,16 @@ class TrendBarsChart extends StatelessWidget {
   }
 }
 
+@visibleForTesting
+({double maxVal, String maxLabel}) computeChartScale(int maxRaw) {
+  if (maxRaw <= 0) {
+    return (maxVal: 1.0, maxLabel: '¥0');
+  }
+  final maxVal = _niceCeil(maxRaw);
+  final maxLabel = maxVal < 100 ? yuan(maxVal) : compactYuan(maxVal);
+  return (maxVal: maxVal, maxLabel: maxLabel);
+}
+
 class _TrendBarsPainter extends CustomPainter {
   _TrendBarsPainter({
     required this.data,
@@ -219,8 +229,9 @@ class _TrendBarsPainter extends CustomPainter {
     final chartH = size.height - padTop - padBottom;
     if (chartH <= 0 || size.width <= padX * 2) return;
 
-    final maxRaw = data.fold<int>(1, (m, d) => math.max(m, d.valueFor(series)));
-    final maxVal = _niceCeil(maxRaw);
+    final maxRaw = data.fold<int>(0, (m, d) => math.max(m, d.valueFor(series)));
+    final scale = computeChartScale(maxRaw);
+    final maxVal = scale.maxVal;
 
     final gridPaint = Paint()
       ..color = gridColor
@@ -241,7 +252,7 @@ class _TrendBarsPainter extends CustomPainter {
 
     _paintText(
       canvas,
-      maxVal < 100 ? yuan(maxVal) : compactYuan(maxVal),
+      scale.maxLabel,
       Offset(size.width - padX, padTop - 16),
       TextStyle(color: labelColor, fontSize: 10.5, fontWeight: FontWeight.w500),
       alignRight: true,
@@ -315,7 +326,7 @@ class BalanceTrendChart extends StatelessWidget {
     final textScaler = MediaQuery.textScalerOf(context);
     final latest = data.isNotEmpty ? data.last : null;
     final semLabel = latest != null
-        ? '近 ${data.length} 个月资产负债趋势，最新资产 ${yuan(latest.assets)}，负债 ${yuan(latest.liabilities)}'
+        ? '近 ${data.length} 个月资产负债趋势，最新资产 ${signedYuan(latest.assets)}，负债 ${yuan(latest.liabilities)}'
         : '近几个月资产负债趋势';
     return Semantics(
       label: semLabel,
@@ -365,12 +376,13 @@ class _BalanceTrendPainter extends CustomPainter {
     final chartH = size.height - padTop - padBottom;
     if (chartH <= 0 || size.width <= padX * 2) return;
 
-    var maxRaw = 1;
+    var maxRaw = 0;
     for (final d in data) {
       if (d.assets > maxRaw) maxRaw = d.assets;
       if (d.liabilities > maxRaw) maxRaw = d.liabilities;
     }
-    final maxVal = _niceCeil(maxRaw);
+    final scale = computeChartScale(maxRaw);
+    final maxVal = scale.maxVal;
 
     final gridPaint = Paint()
       ..color = gridColor
@@ -389,7 +401,7 @@ class _BalanceTrendPainter extends CustomPainter {
 
     _paintText(
       canvas,
-      maxVal < 100 ? yuan(maxVal) : compactYuan(maxVal),
+      scale.maxLabel,
       Offset(size.width - padX, padTop - 16),
       TextStyle(color: labelColor, fontSize: 10.5, fontWeight: FontWeight.w500),
       alignRight: true,
@@ -562,7 +574,7 @@ class _DebtForecastPainter extends CustomPainter {
 
     _paintText(
       canvas,
-      smartYuan(maxVal),
+      data.any((d) => d.balance > 0) ? smartYuan(maxVal) : '¥0',
       Offset(size.width - padX, padTop - 16),
       TextStyle(color: labelColor, fontSize: 10.5, fontWeight: FontWeight.w500),
       alignRight: true,

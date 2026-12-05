@@ -426,7 +426,7 @@ class _SettingsPageState extends State<SettingsPage> {
                           style: _ts(colors, size: 11.5, color: colors.text3),
                         ),
                         TextSpan(
-                          text: yuan(worth.assets, decimals: 0),
+                          text: signedYuan(worth.assets, decimals: 0),
                           style: _ts(
                             colors,
                             size: 11.5,

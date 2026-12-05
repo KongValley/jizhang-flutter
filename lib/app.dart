@@ -146,20 +146,7 @@ class _JizhangAppState extends State<JizhangApp> with WidgetsBindingObserver {
         supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         builder: (context, child) {
-          final isDark = Theme.of(context).brightness == Brightness.dark;
-          final overlay = SystemUiOverlayStyle(
-            statusBarColor: Colors.transparent,
-            statusBarIconBrightness: isDark
-                ? Brightness.light
-                : Brightness.dark,
-            statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
-            systemNavigationBarColor: Colors.transparent,
-            systemNavigationBarDividerColor: Colors.transparent,
-            systemNavigationBarIconBrightness: isDark
-                ? Brightness.light
-                : Brightness.dark,
-            systemNavigationBarContrastEnforced: false,
-          );
+          final overlay = systemUiOverlayStyleFor(Theme.of(context).brightness);
           return AnnotatedRegion<SystemUiOverlayStyle>(
             value: overlay,
             child: child ?? const SizedBox.shrink(),
