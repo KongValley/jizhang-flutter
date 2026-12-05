@@ -214,7 +214,7 @@ class _BalanceViewState extends State<BalanceView> {
                         child: _WorthSplit(
                           dotColor: colors.chartAsset,
                           label: '总资产',
-                          value: signedYuan(snapshot.assets, decimals: 0),
+                          value: signedSmartYuan(snapshot.assets),
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -222,7 +222,7 @@ class _BalanceViewState extends State<BalanceView> {
                         child: _WorthSplit(
                           dotColor: colors.chartLiability,
                           label: '总负债',
-                          value: yuan(snapshot.liabilities, decimals: 0),
+                          value: smartYuan(snapshot.liabilities),
                           valueColor: snapshot.liabilities > 0
                               ? const Color(0xFFFDA4AF)
                               : Colors.white,
@@ -301,7 +301,7 @@ class _BalanceViewState extends State<BalanceView> {
                   const SizedBox(width: 10),
                   Flexible(
                     child: Text(
-                      signedYuan(snapshot.assets, decimals: 0),
+                      signedSmartYuan(snapshot.assets),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.right,
@@ -359,7 +359,7 @@ class _BalanceViewState extends State<BalanceView> {
                   const SizedBox(width: 10),
                   Flexible(
                     child: Text(
-                      yuan(snapshot.liabilities, decimals: 0),
+                      smartYuan(snapshot.liabilities),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.right,
@@ -423,7 +423,7 @@ class _BalanceViewState extends State<BalanceView> {
               BalanceTrendChart(data: points),
               const SizedBox(height: 10),
               Text(
-                '净资产 ${signedYuan(snapshot.net, decimals: 0)}，较 ${_months - 1} 个月前${diffLong >= 0 ? '增加' : '减少'} ${yuan(diffLong.abs(), decimals: 0)}'
+                '净资产 ${signedSmartYuan(snapshot.net)}，较 ${_months - 1} 个月前${diffLong >= 0 ? '增加' : '减少'} ${smartYuan(diffLong.abs())}'
                 '${base.net != 0 ? '（${_pct1(diffLong, base.net)}%）' : ''}',
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,

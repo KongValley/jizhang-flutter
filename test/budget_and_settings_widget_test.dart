@@ -350,7 +350,7 @@ void main() {
         expect(find.text('已归档'), findsOneWidget);
         expect(find.text('余额校准'), findsOneWidget);
         expect(find.textContaining('每月 5 日还款'), findsOneWidget);
-        expect(find.text('总负债 ¥200', findRichText: true), findsOneWidget);
+        expect(find.text('总负债 ¥200.00', findRichText: true), findsOneWidget);
 
         // 账户编辑：信用卡 → 负债默认
         await tester.tap(find.text('添加'));

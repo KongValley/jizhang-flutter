@@ -1682,7 +1682,19 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.textContaining('¥-'), findsNothing);
-      expect(find.text('-¥26'), findsAtLeastNWidgets(1));
+      expect(find.text('-¥26'), findsNothing);
+      expect(find.text('-¥25.50'), findsAtLeastNWidgets(3));
+      expect(find.textContaining('净资产 -¥25.50'), findsOneWidget);
+
+      await tester.pumpWidget(
+        _wrapWithStore(
+          store,
+          SettingsPage(onOpenAchievements: () {}, fileIo: _NoopFileIo()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('¥-'), findsNothing);
+      expect(find.text('总资产 -¥25.50', findRichText: true), findsOneWidget);
 
       await tester.pumpWidget(
         _wrapWithStore(
