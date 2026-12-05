@@ -3,6 +3,7 @@ library;
 
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import '../core/models.dart';
@@ -43,23 +44,30 @@ class DonutChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
-    return SizedBox(
-      width: size,
-      height: size,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          CustomPaint(
-            size: Size(size, size),
-            painter: _DonutPainter(
-              items: items,
-              total: total,
-              thickness: thickness,
-              trackColor: colors.surface2,
+    final active = [for (final item in items) if (item.amount > 0) item];
+    final summaryText = active.isEmpty
+        ? '分类占比图：暂无数据'
+        : '分类占比图，合计 ${yuan(total)}，含 ${active.take(3).map((e) => '${e.name} ${yuan(e.amount)}').join('、')}';
+    return Semantics(
+      label: summaryText,
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            CustomPaint(
+              size: Size(size, size),
+              painter: _DonutPainter(
+                items: items,
+                total: total,
+                thickness: thickness,
+                trackColor: colors.surface2,
+              ),
             ),
-          ),
-          ?center,
-        ],
+            ?center,
+          ],
+        ),
       ),
     );
   }
@@ -90,31 +98,45 @@ class _DonutPainter extends CustomPainter {
       ..strokeWidth = thickness;
     canvas.drawCircle(center, radius, trackPaint);
 
-    if (total <= 0 || items.isEmpty) return;
+    final active = [for (final item in items) if (item.amount > 0) item];
+    if (total <= 0 || active.isEmpty) return;
 
     final rect = Rect.fromCircle(center: center, radius: radius);
-    final gapAngle = items.length > 1 ? (3.0 / radius) : 0.0;
+    final single = active.length == 1;
+    // 只有各段均足够宽时才用 round 端点并预留笔帽半径间隙，否则改用 butt 避免细小分类被吞或叠盖
+    final roundMinSweep = (thickness + 4.0) / radius;
+    final useRoundCap =
+        !single &&
+        active.every(
+          (i) => (i.amount / total) * math.pi * 2 > roundMinSweep + 0.02,
+        );
+    final gapAngle = single
+        ? 0.0
+        : (useRoundCap ? (thickness + 3.0) / radius : 2.5 / radius);
     var startAngle = -math.pi / 2;
 
-    for (final item in items) {
-      if (item.amount <= 0) continue;
+    for (final item in active) {
       final fullSweep = (item.amount / total) * math.pi * 2;
-      final sweep = math.max(fullSweep - gapAngle, 0.0);
-      if (sweep > 0.001) {
-        final paint = Paint()
-          ..color = parseHexColor(item.color)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = thickness
-          ..strokeCap = items.length == 1 ? StrokeCap.butt : StrokeCap.round;
-        canvas.drawArc(rect, startAngle + gapAngle / 2, sweep, false, paint);
-      }
+      final sweep = math.max(fullSweep - gapAngle, single ? fullSweep : 0.02);
+      final paint = Paint()
+        ..color = parseHexColor(item.color)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = thickness
+        ..strokeCap = useRoundCap ? StrokeCap.round : StrokeCap.butt;
+      canvas.drawArc(
+        rect,
+        startAngle + math.min(gapAngle / 2, fullSweep * 0.2),
+        math.min(sweep, fullSweep),
+        false,
+        paint,
+      );
       startAngle += fullSweep;
     }
   }
 
   @override
   bool shouldRepaint(covariant _DonutPainter oldDelegate) {
-    return oldDelegate.items != items ||
+    return !listEquals(oldDelegate.items, items) ||
         oldDelegate.total != total ||
         oldDelegate.thickness != thickness ||
         oldDelegate.trackColor != trackColor;
@@ -143,8 +165,14 @@ class TrendBarsChart extends StatelessWidget {
     final barColor = series == MoneyType.expense
         ? colors.chartExpense
         : colors.chartIncome;
+    final textScaler = MediaQuery.textScalerOf(context);
+    final seriesName = series == MoneyType.expense ? '支出' : '收入';
+    final latest = data.isNotEmpty ? data.last : null;
+    final semLabel = latest != null
+        ? '近 ${data.length} 个月$seriesName趋势，最近月份 ${shortMonthLabel(latest.month)} ${yuan(latest.valueFor(series))}'
+        : '近 6 个月$seriesName趋势';
     return Semantics(
-      label: '近 6 个月${series == MoneyType.expense ? '支出' : '收入'}趋势',
+      label: semLabel,
       child: SizedBox(
         width: double.infinity,
         height: height,
@@ -156,6 +184,7 @@ class TrendBarsChart extends StatelessWidget {
             gridColor: colors.line,
             axisColor: colors.lineStrong,
             labelColor: colors.text3,
+            textScaler: textScaler,
           ),
         ),
       ),
@@ -171,6 +200,7 @@ class _TrendBarsPainter extends CustomPainter {
     required this.gridColor,
     required this.axisColor,
     required this.labelColor,
+    required this.textScaler,
   });
 
   final List<TrendPoint> data;
@@ -179,6 +209,7 @@ class _TrendBarsPainter extends CustomPainter {
   final Color gridColor;
   final Color axisColor;
   final Color labelColor;
+  final TextScaler textScaler;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -210,10 +241,12 @@ class _TrendBarsPainter extends CustomPainter {
 
     _paintText(
       canvas,
-      compactYuan(maxVal),
+      maxVal < 100 ? yuan(maxVal) : compactYuan(maxVal),
       Offset(size.width - padX, padTop - 16),
       TextStyle(color: labelColor, fontSize: 10.5, fontWeight: FontWeight.w500),
       alignRight: true,
+      textScaler: textScaler,
+      maxWidth: size.width - padX * 2,
     );
 
     final count = math.max(data.length, 1);
@@ -244,18 +277,21 @@ class _TrendBarsPainter extends CustomPainter {
         Offset(cx, size.height - 18),
         TextStyle(color: labelColor, fontSize: 11, fontWeight: FontWeight.w500),
         alignCenter: true,
+        textScaler: textScaler,
+        maxWidth: groupW,
       );
     }
   }
 
   @override
   bool shouldRepaint(covariant _TrendBarsPainter oldDelegate) {
-    return oldDelegate.data != data ||
+    return !listEquals(oldDelegate.data, data) ||
         oldDelegate.series != series ||
         oldDelegate.barColor != barColor ||
         oldDelegate.gridColor != gridColor ||
         oldDelegate.axisColor != axisColor ||
-        oldDelegate.labelColor != labelColor;
+        oldDelegate.labelColor != labelColor ||
+        oldDelegate.textScaler != textScaler;
   }
 }
 
@@ -276,8 +312,13 @@ class BalanceTrendChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final textScaler = MediaQuery.textScalerOf(context);
+    final latest = data.isNotEmpty ? data.last : null;
+    final semLabel = latest != null
+        ? '近 ${data.length} 个月资产负债趋势，最新资产 ${yuan(latest.assets)}，负债 ${yuan(latest.liabilities)}'
+        : '近几个月资产负债趋势';
     return Semantics(
-      label: '近几个月资产负债趋势',
+      label: semLabel,
       child: SizedBox(
         width: double.infinity,
         height: height,
@@ -289,6 +330,7 @@ class BalanceTrendChart extends StatelessWidget {
             gridColor: colors.line,
             axisColor: colors.lineStrong,
             labelColor: colors.text3,
+            textScaler: textScaler,
           ),
         ),
       ),
@@ -304,6 +346,7 @@ class _BalanceTrendPainter extends CustomPainter {
     required this.gridColor,
     required this.axisColor,
     required this.labelColor,
+    required this.textScaler,
   });
 
   final List<WorthTrendPoint> data;
@@ -312,6 +355,7 @@ class _BalanceTrendPainter extends CustomPainter {
   final Color gridColor;
   final Color axisColor;
   final Color labelColor;
+  final TextScaler textScaler;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -345,10 +389,12 @@ class _BalanceTrendPainter extends CustomPainter {
 
     _paintText(
       canvas,
-      compactYuan(maxVal),
+      maxVal < 100 ? yuan(maxVal) : compactYuan(maxVal),
       Offset(size.width - padX, padTop - 16),
       TextStyle(color: labelColor, fontSize: 10.5, fontWeight: FontWeight.w500),
       alignRight: true,
+      textScaler: textScaler,
+      maxWidth: size.width - padX * 2,
     );
 
     final count = math.max(data.length, 1);
@@ -391,18 +437,21 @@ class _BalanceTrendPainter extends CustomPainter {
         Offset(cx, size.height - 18),
         TextStyle(color: labelColor, fontSize: 11, fontWeight: FontWeight.w500),
         alignCenter: true,
+        textScaler: textScaler,
+        maxWidth: groupW,
       );
     }
   }
 
   @override
   bool shouldRepaint(covariant _BalanceTrendPainter oldDelegate) {
-    return oldDelegate.data != data ||
+    return !listEquals(oldDelegate.data, data) ||
         oldDelegate.assetColor != assetColor ||
         oldDelegate.liabilityColor != liabilityColor ||
         oldDelegate.gridColor != gridColor ||
         oldDelegate.axisColor != axisColor ||
-        oldDelegate.labelColor != labelColor;
+        oldDelegate.labelColor != labelColor ||
+        oldDelegate.textScaler != textScaler;
   }
 }
 
@@ -423,8 +472,12 @@ class DebtForecastChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final textScaler = MediaQuery.textScalerOf(context);
+    final semLabel = data.isNotEmpty
+        ? '未来欠款预测，共 ${data.length} 个点，起始 ${yuan(data.first.balance)}，预计至 ${monthLabel(data.last.month)}'
+        : '未来欠款预测';
     return Semantics(
-      label: '未来欠款预测',
+      label: semLabel,
       child: SizedBox(
         width: double.infinity,
         height: height,
@@ -437,6 +490,7 @@ class DebtForecastChart extends StatelessWidget {
             gridColor: colors.line,
             axisColor: colors.lineStrong,
             labelColor: colors.text3,
+            textScaler: textScaler,
           ),
         ),
       ),
@@ -453,6 +507,7 @@ class _DebtForecastPainter extends CustomPainter {
     required this.gridColor,
     required this.axisColor,
     required this.labelColor,
+    required this.textScaler,
   });
 
   final List<DebtProjectionPoint> data;
@@ -462,6 +517,7 @@ class _DebtForecastPainter extends CustomPainter {
   final Color gridColor;
   final Color axisColor;
   final Color labelColor;
+  final TextScaler textScaler;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -474,15 +530,17 @@ class _DebtForecastPainter extends CustomPainter {
 
     final maxVal = data.fold<int>(1, (m, d) => math.max(m, d.balance));
     final step = math.max(1, ((data.length - 1) / 8).ceil());
-    final points = <DebtProjectionPoint>[];
+    final points = <({int index, DebtProjectionPoint point})>[];
     for (var i = 0; i < data.length; i++) {
-      if (i % step == 0 || i == data.length - 1) points.add(data[i]);
+      if (i % step == 0 || i == data.length - 1) {
+        points.add((index: i, point: data[i]));
+      }
     }
 
-    double xOf(int i) =>
+    double xOfOrig(int origIndex) =>
         padX +
-        (points.length > 1
-            ? (i / (points.length - 1)) * (size.width - padX * 2)
+        (data.length > 1
+            ? (origIndex / (data.length - 1)) * (size.width - padX * 2)
             : 0);
     double yOf(int v) =>
         padTop + chartH - (math.max(0, v) / maxVal) * chartH;
@@ -508,13 +566,15 @@ class _DebtForecastPainter extends CustomPainter {
       Offset(size.width - padX, padTop - 16),
       TextStyle(color: labelColor, fontSize: 10.5, fontWeight: FontWeight.w500),
       alignRight: true,
+      textScaler: textScaler,
+      maxWidth: size.width - padX * 2,
     );
 
     final linePath = Path();
     final areaPath = Path();
     for (var i = 0; i < points.length; i++) {
-      final px = xOf(i);
-      final py = yOf(points[i].balance);
+      final px = xOfOrig(points[i].index);
+      final py = yOf(points[i].point.balance);
       if (i == 0) {
         linePath.moveTo(px, py);
         areaPath.moveTo(px, py);
@@ -524,8 +584,8 @@ class _DebtForecastPainter extends CustomPainter {
       }
     }
     areaPath
-      ..lineTo(xOf(points.length - 1), padTop + chartH)
-      ..lineTo(xOf(0), padTop + chartH)
+      ..lineTo(xOfOrig(points.last.index), padTop + chartH)
+      ..lineTo(xOfOrig(points.first.index), padTop + chartH)
       ..close();
 
     final areaPaint = Paint()
@@ -551,7 +611,7 @@ class _DebtForecastPainter extends CustomPainter {
 
     for (var i = 0; i < points.length; i++) {
       final isEnd = i == points.length - 1;
-      final c = Offset(xOf(i), yOf(points[i].balance));
+      final c = Offset(xOfOrig(points[i].index), yOf(points[i].point.balance));
       final r = isEnd ? 3.8 : 2.5;
       canvas.drawCircle(
         c,
@@ -567,30 +627,35 @@ class _DebtForecastPainter extends CustomPainter {
 
     _paintText(
       canvas,
-      monthLabel(points.first.month),
+      monthLabel(points.first.point.month),
       Offset(padX, size.height - 17),
       TextStyle(color: labelColor, fontSize: 10.5, fontWeight: FontWeight.w500),
+      textScaler: textScaler,
+      maxWidth: (size.width - padX * 2) * 0.5,
     );
     if (points.length > 1) {
       _paintText(
         canvas,
-        monthLabel(points.last.month),
+        monthLabel(points.last.point.month),
         Offset(size.width - padX, size.height - 17),
         TextStyle(color: labelColor, fontSize: 10.5, fontWeight: FontWeight.w500),
         alignRight: true,
+        textScaler: textScaler,
+        maxWidth: (size.width - padX * 2) * 0.5,
       );
     }
   }
 
   @override
   bool shouldRepaint(covariant _DebtForecastPainter oldDelegate) {
-    return oldDelegate.data != data ||
+    return !listEquals(oldDelegate.data, data) ||
         oldDelegate.lineColor != lineColor ||
         oldDelegate.endColor != endColor ||
         oldDelegate.surfaceColor != surfaceColor ||
         oldDelegate.gridColor != gridColor ||
         oldDelegate.axisColor != axisColor ||
-        oldDelegate.labelColor != labelColor;
+        oldDelegate.labelColor != labelColor ||
+        oldDelegate.textScaler != textScaler;
   }
 }
 
@@ -684,12 +749,16 @@ void _paintText(
   TextStyle style, {
   bool alignCenter = false,
   bool alignRight = false,
+  TextScaler textScaler = TextScaler.noScaling,
+  double? maxWidth,
 }) {
   final tp = TextPainter(
     text: TextSpan(text: text, style: style),
     textDirection: TextDirection.ltr,
+    textScaler: textScaler,
+    ellipsis: '…',
     maxLines: 1,
-  )..layout();
+  )..layout(maxWidth: maxWidth ?? double.infinity);
   final dx = alignCenter
       ? offset.dx - tp.width / 2
       : alignRight

@@ -5,6 +5,38 @@ final Random _rng = Random.secure();
 
 String pad2(int n) => n.toString().padLeft(2, '0');
 
+String stripUtf8Bom(String content) =>
+    content.startsWith('\uFEFF') ? content.substring(1) : content;
+
+int roundDiv(int numerator, int denominator) {
+  if (denominator <= 0) return 0;
+  return (numerator / denominator).round();
+}
+
+int roundPct(int part, int total) {
+  if (total <= 0) return 0;
+  return ((part / total) * 100).round();
+}
+
+final RegExp _strictDateRe = RegExp(r'^\d{4}-\d{2}-\d{2}$');
+final RegExp _strictMonthRe = RegExp(r'^\d{4}-\d{2}$');
+
+bool isValidDateKey(String value) {
+  if (!_strictDateRe.hasMatch(value)) return false;
+  final y = int.parse(value.substring(0, 4));
+  final m = int.parse(value.substring(5, 7));
+  final d = int.parse(value.substring(8, 10));
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  final dt = DateTime(y, m, d);
+  return dt.year == y && dt.month == m && dt.day == d;
+}
+
+bool isValidMonthKey(String value) {
+  if (!_strictMonthRe.hasMatch(value)) return false;
+  final m = int.parse(value.substring(5, 7));
+  return m >= 1 && m <= 12;
+}
+
 String uid([String prefix = '']) {
   const chars = '0123456789abcdef';
   final buf = StringBuffer(prefix);
@@ -117,14 +149,18 @@ String formatDayLabel(String dateKey, [DateTime? nowDate]) {
 final RegExp _thousandsRe = RegExp(r'\B(?=(\d{3})+(?!\d))');
 
 String formatMoney(num cents, {int decimals = 2}) {
-  final sign = cents < 0 ? '-' : '';
-  final abs = cents.round().abs();
+  final rounded = cents.round();
+  final sign = rounded < 0 ? '-' : '';
+  final abs = rounded.abs();
+  if (decimals == 0) {
+    final roundedYuan = (abs + 50) ~/ 100;
+    final intStr = roundedYuan.toString().replaceAll(_thousandsRe, ',');
+    return '$sign$intStr';
+  }
   final yuanPart = abs ~/ 100;
   final rest = abs % 100;
   final intStr = yuanPart.toString().replaceAll(_thousandsRe, ',');
-  return decimals == 0
-      ? '$sign$intStr'
-      : '$sign$intStr.${rest.toString().padLeft(2, '0')}';
+  return '$sign$intStr.${rest.toString().padLeft(2, '0')}';
 }
 
 /// ¥1,234.50
@@ -136,8 +172,11 @@ String smartYuan(num cents) =>
     yuan(cents, decimals: cents.abs() >= 100000 ? 0 : 2);
 
 /// -¥1,234.00（符号在货币符号前）
-String signedYuan(num cents) =>
-    '${cents < 0 ? '-' : ''}¥${formatMoney(cents.abs())}';
+String signedYuan(num cents) {
+  final rounded = cents.round();
+  final sign = rounded < 0 ? '-' : '';
+  return '$sign¥${formatMoney(rounded.abs())}';
+}
 
 /// 图表用紧凑金额：¥1.2万
 String compactYuan(num cents) {

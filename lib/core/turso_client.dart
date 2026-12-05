@@ -2,32 +2,41 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-/// 将 `libsql://`、`turso://`、裸域名或 `https://` 规范化为标准 Turso HTTPS 基地址。
+/// 将 `libsql://`、`turso://`、裸域名或 `https://` 规范化为标准 Turso HTTPS 基地址（仅本地环回允许 http）。
 String normalizeTursoBaseUrl(String raw) {
   var value = raw.trim();
   if (value.isEmpty) {
     throw const FormatException('请输入 Turso 数据库地址');
   }
-  if (value.startsWith('libsql://')) {
+  final lower = value.toLowerCase();
+  if (lower.startsWith('libsql://')) {
     value = 'https://${value.substring('libsql://'.length)}';
-  } else if (value.startsWith('turso://')) {
+  } else if (lower.startsWith('turso://')) {
     value = 'https://${value.substring('turso://'.length)}';
   } else if (!value.contains('://')) {
     value = 'https://$value';
   }
   final uri = Uri.tryParse(value);
-  if (uri == null ||
-      (uri.scheme != 'https' && uri.scheme != 'http') ||
-      uri.host.isEmpty) {
+  if (uri == null || uri.host.isEmpty) {
     throw const FormatException('Turso 数据库地址格式无效');
   }
-  final cleanPath = uri.path.replaceAll(RegExp(r'/+$'), '');
-  final clean = uri.replace(
-    path: cleanPath,
-    query: null,
-    fragment: null,
-  );
-  return clean.toString();
+  final hostLower = uri.host.toLowerCase();
+  final isLoopback =
+      hostLower == 'localhost' || hostLower == '127.0.0.1' || hostLower == '::1';
+  if (uri.scheme == 'https' || (uri.scheme == 'http' && isLoopback)) {
+    final cleanPath = uri.path.replaceAll(RegExp(r'/+$'), '');
+    final clean = Uri(
+      scheme: uri.scheme,
+      host: uri.host,
+      port: uri.hasPort ? uri.port : null,
+      path: cleanPath,
+    );
+    return clean.toString();
+  }
+  if (uri.scheme == 'http') {
+    throw const FormatException('为保护密钥与账本数据，仅支持 HTTPS 地址');
+  }
+  throw const FormatException('Turso 数据库地址格式无效');
 }
 
 /// 远端快照记录
@@ -95,6 +104,8 @@ class DartHttpTursoTransport implements TursoHttpTransport {
           .join()
           .timeout(timeout);
       return TursoHttpResponse(statusCode: response.statusCode, body: text);
+    } on FormatException {
+      throw const TursoException('云端返回了无法解析的响应内容');
     } on TimeoutException {
       throw const TursoException('连接云端超时，请检查网络后重试');
     } on HandshakeException {

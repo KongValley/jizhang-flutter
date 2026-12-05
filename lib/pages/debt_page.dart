@@ -53,11 +53,41 @@ class DebtPage extends StatefulWidget {
   State<DebtPage> createState() => _DebtPageState();
 }
 
+class _DebtSnapshot {
+  const _DebtSnapshot({
+    required this.data,
+    required this.summary,
+    required this.projection,
+  });
+
+  final AppData data;
+  final DebtSummary summary;
+  final List<DebtProjectionPoint> projection;
+}
+
 class _DebtPageState extends State<DebtPage> {
+  _DebtSnapshot? _snapshot;
+
+  _DebtSnapshot _resolveSnapshot(AppData data) {
+    final prev = _snapshot;
+    if (prev != null && identical(prev.data, data)) {
+      return prev;
+    }
+    final summary = debtSummary(data);
+    final projection = debtProjection(summary.items, maxMonths: 600);
+    final next = _DebtSnapshot(
+      data: data,
+      summary: summary,
+      projection: projection,
+    );
+    _snapshot = next;
+    return next;
+  }
+
   /// 打开某个账户的还款计划（从日历点进来时只拿到账户，这里补齐当前欠款等数据）
   Future<void> _openPlan(Account account) async {
     final AppStore store = StoreScope.of(context);
-    final DebtSummary summary = debtSummary(store.data);
+    final DebtSummary summary = _resolveSnapshot(store.data).summary;
     final DebtItem? found = summary.items
         .where((DebtItem i) => i.account.id == account.id)
         .firstOrNull;
@@ -106,11 +136,9 @@ class _DebtPageState extends State<DebtPage> {
   Widget build(BuildContext context) {
     final AppColors colors = context.colors;
     final AppData data = StoreScope.of(context).data;
-    final DebtSummary summary = debtSummary(data);
-    final List<DebtProjectionPoint> projection = debtProjection(
-      summary.items,
-      maxMonths: 600,
-    );
+    final _DebtSnapshot snap = _resolveSnapshot(data);
+    final DebtSummary summary = snap.summary;
+    final List<DebtProjectionPoint> projection = snap.projection;
     final List<Account> activeLiabilities = data.accounts
         .where(
           (Account a) =>
@@ -326,7 +354,7 @@ class _DebtPageState extends State<DebtPage> {
               children: <Widget>[
                 Row(
                   children: <Widget>[
-                    const Expanded(child: _CardTitle('还款预测')),
+                    const Expanded(child: AppCardTitle('还款预测')),
                     const SizedBox(width: 6),
                     Flexible(
                       child: Text(
@@ -534,29 +562,6 @@ class _DebtForecastLine extends StatelessWidget {
   }
 }
 
-/// `.card__title`
-class _CardTitle extends StatelessWidget {
-  const _CardTitle(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Text(
-      text,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        color: context.colors.text,
-        fontSize: 15,
-        fontWeight: FontWeight.w600,
-        letterSpacing: -0.15,
-        height: 1.35,
-      ),
-    );
-  }
-}
-
 /* ------------------------------------------------------------------ */
 /* 还款进度行                                                           */
 /* ------------------------------------------------------------------ */
@@ -622,29 +627,28 @@ class _DebtRow extends StatelessWidget {
                       // 不会把标签挤出屏幕
                       Expanded(
                         flex: 4,
-                        child: Row(
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: <Widget>[
-                            Flexible(
-                              child: Text(
-                                item.account.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: colors.text,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  height: 1.45,
-                                ),
+                            Text(
+                              item.account.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: colors.text,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                height: 1.45,
                               ),
                             ),
-                            if (item.settled) ...<Widget>[
-                              const SizedBox(width: 6),
+                            if (item.account.archived)
+                              const AppTag(text: '已归档'),
+                            if (item.settled)
                               AppTag(text: '已还清', color: colors.income),
-                            ],
-                            if (plan == null && !item.settled) ...<Widget>[
-                              const SizedBox(width: 6),
+                            if (plan == null && !item.settled)
                               const AppTag(text: '未设计划'),
-                            ],
                           ],
                         ),
                       ),
@@ -784,6 +788,35 @@ class _DebtPlanFormState extends State<_DebtPlanForm> {
     super.dispose();
   }
 
+  DebtItem _resolveLiveItem(AppStore store) {
+    final String accountId = widget.item.account.id;
+    final DebtSummary summary = debtSummary(store.data);
+    for (final DebtItem candidate in summary.items) {
+      if (candidate.account.id == accountId) {
+        return candidate;
+      }
+    }
+    for (final Account acc in store.data.accounts) {
+      if (acc.id == accountId) {
+        return DebtItem(
+          account: acc,
+          owed: 0,
+          principal: 0,
+          repaid: 0,
+          progress: 0,
+          monthlyPayment: 0,
+          paymentSource: PaymentSource.none,
+          avgReduction: 0,
+          forecast: forecastPayoff(0, 0),
+          repaidThisMonth: 0,
+          settled: true,
+          overPrincipal: false,
+        );
+      }
+    }
+    return widget.item;
+  }
+
   Future<void> _pickTarget() async {
     final String? picked = await showAppSheet<String>(
       context: context,
@@ -796,15 +829,14 @@ class _DebtPlanFormState extends State<_DebtPlanForm> {
   }
 
   void _submit(AppStore store) {
-    if (store.corrupted) {
-      showAppToast(
-        context,
-        '当前处于只读保护模式，请先恢复备份或重置数据',
-        tone: ToastTone.warn,
-      );
+    if (!guardWritableStore(context, store)) return;
+    final String accountId = widget.item.account.id;
+    if (!store.data.accounts.any((Account a) => a.id == accountId)) {
+      showAppToast(context, '该账户已不存在', tone: ToastTone.warn);
+      Navigator.of(context).pop();
       return;
     }
-    final DebtItem item = widget.item;
+    final DebtItem item = _resolveLiveItem(store);
     final String rawDue = _dueDayCtrl.text.trim();
     int? parsedDueDay;
     if (rawDue.isNotEmpty) {
@@ -818,7 +850,8 @@ class _DebtPlanFormState extends State<_DebtPlanForm> {
 
     final int principalCents = parseAmountText(_principalCtrl.text);
     final int paymentVal = parseAmountText(_paymentCtrl.text);
-    final double aprVal = double.tryParse(_aprCtrl.text) ?? 0;
+    final double rawApr = double.tryParse(_aprCtrl.text) ?? 0;
+    final double aprVal = rawApr.isFinite ? clampDouble(rawApr, 0, 100) : 0;
     final bool dueDayChanged = parsedDueDay != item.account.dueDay;
     final bool shouldSavePlan =
         item.plan != null ||
@@ -831,46 +864,53 @@ class _DebtPlanFormState extends State<_DebtPlanForm> {
       showAppToast(context, '请填写起始本金', tone: ToastTone.warn);
       return;
     }
-    if (!shouldSavePlan && !dueDayChanged && parsedDueDay == null) {
-      showAppToast(context, '请填写每月还款日或还款计划', tone: ToastTone.warn);
-      return;
+    if (!shouldSavePlan && !dueDayChanged) {
+      if (item.plan == null) {
+        showAppToast(
+          context,
+          parsedDueDay == null
+              ? '请填写每月还款日或还款计划'
+              : '请修改还款日，或填写起始本金来创建还款计划',
+          tone: ToastTone.warn,
+        );
+        return;
+      }
     }
 
-    if (dueDayChanged) {
-      store.updateAccount(item.account.id, dueDay: parsedDueDay);
-    }
-    if (shouldSavePlan) {
-      store.saveDebtPlan(
-        item.account.id,
-        principal: principalCents,
-        monthlyPayment: paymentVal,
-        apr: aprVal,
-        targetDate: _target.isNotEmpty ? _target : null,
-      );
-    }
+    store.saveDebtAccountAndPlan(
+      accountId,
+      updateDueDay: dueDayChanged,
+      dueDay: parsedDueDay,
+      savePlan: shouldSavePlan,
+      principal: principalCents,
+      monthlyPayment: paymentVal,
+      apr: aprVal,
+      targetDate: _target.isNotEmpty ? _target : null,
+    );
     HapticFeedback.lightImpact();
     showAppToast(context, shouldSavePlan ? '还款计划已保存' : '还款日已保存');
     Navigator.of(context).pop();
   }
 
   Future<void> _remove(AppStore store) async {
-    if (store.corrupted) {
-      showAppToast(
-        context,
-        '当前处于只读保护模式，请先恢复备份或重置数据',
-        tone: ToastTone.warn,
-      );
-      return;
-    }
+    if (!guardWritableStore(context, store)) return;
+    final String accountId = widget.item.account.id;
+    final DebtItem live = _resolveLiveItem(store);
     final bool ok = await showAppConfirm(
       context,
-      title: '删除「${widget.item.account.name}」的还款计划？',
+      title: '删除「${live.account.name}」的还款计划？',
       message: '只删除计划和预测，不影响账户和账单。',
       confirmText: '删除',
       danger: true,
     );
     if (!ok || !mounted) return;
-    store.deleteDebtPlan(widget.item.account.id);
+    if (!guardWritableStore(context, store)) return;
+    if (!store.data.accounts.any((Account a) => a.id == accountId)) {
+      showAppToast(context, '该账户已不存在', tone: ToastTone.warn);
+      Navigator.of(context).pop();
+      return;
+    }
+    store.deleteDebtPlan(accountId);
     showAppToast(context, '还款计划已删除');
     Navigator.of(context).pop();
   }
@@ -879,7 +919,7 @@ class _DebtPlanFormState extends State<_DebtPlanForm> {
   Widget build(BuildContext context) {
     final AppColors colors = context.colors;
     final AppStore store = StoreScope.of(context);
-    final DebtItem item = widget.item;
+    final DebtItem item = _resolveLiveItem(store);
     final String dueDayText = _dueDayCtrl.text;
     final String paymentText = _paymentCtrl.text;
 
@@ -942,7 +982,7 @@ class _DebtPlanFormState extends State<_DebtPlanForm> {
                         inputFormatters: <TextInputFormatter>[
                           FilteringTextInputFormatter.digitsOnly,
                           LengthLimitingTextInputFormatter(2),
-                          const _DueDayFormatter(),
+                          const DueDayTextFormatter(),
                         ],
                         onChanged: (String _) => setState(() {}),
                         style: TextStyle(
@@ -1573,14 +1613,7 @@ class _RepayFormState extends State<_RepayForm> {
   }
 
   void _submit(AppStore store, String effectiveFromId) {
-    if (store.corrupted) {
-      showAppToast(
-        context,
-        '当前处于只读保护模式，请先恢复备份或重置数据',
-        tone: ToastTone.warn,
-      );
-      return;
-    }
+    if (!guardWritableStore(context, store)) return;
     final RepaymentItem item = widget.item;
     final int cents = parseAmountText(_amountCtrl.text);
     if (cents <= 0) {
@@ -1722,23 +1755,6 @@ class _RepayFormState extends State<_RepayForm> {
 /* ------------------------------------------------------------------ */
 /* 输入过滤                                                             */
 /* ------------------------------------------------------------------ */
-
-/// 每月还款日只放行空值或 1 到 31 的整数。
-class _DueDayFormatter extends TextInputFormatter {
-  const _DueDayFormatter();
-
-  @override
-  TextEditingValue formatEditUpdate(
-    TextEditingValue oldValue,
-    TextEditingValue newValue,
-  ) {
-    final String text = newValue.text;
-    if (text.isEmpty) return newValue;
-    final int? n = int.tryParse(text);
-    if (n == null || n < 1 || n > 31) return oldValue;
-    return newValue;
-  }
-}
 
 /// 年利率：0~100 之间、至多两位小数，避免超大输入触发溢出。
 class _AprFormatter extends TextInputFormatter {

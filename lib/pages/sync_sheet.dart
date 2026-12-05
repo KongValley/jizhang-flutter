@@ -66,7 +66,9 @@ Future<void> runInteractiveTursoSync(
     showAppToast(
       context,
       resolved.message,
-      tone: resolved.kind == SyncOutcomeKind.error
+      tone:
+          resolved.kind == SyncOutcomeKind.error ||
+              resolved.kind == SyncOutcomeKind.corrupted
           ? ToastTone.warn
           : ToastTone.ok,
     );
@@ -107,17 +109,32 @@ class _TursoSyncFormState extends State<_TursoSyncForm> {
     _urlCtrl = TextEditingController(text: cfg.databaseUrl);
     _tokenCtrl = TextEditingController(text: cfg.authToken);
     _autoSync = cfg.autoSync;
+    widget.service.addListener(_onServiceChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _TursoSyncForm oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.service != widget.service) {
+      oldWidget.service.removeListener(_onServiceChanged);
+      widget.service.addListener(_onServiceChanged);
+    }
+  }
+
+  void _onServiceChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    widget.service.removeListener(_onServiceChanged);
     _urlCtrl.dispose();
     _tokenCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _saveAndSync() async {
-    if (_busy) return;
+    if (_busy || widget.service.isSyncing) return;
     setState(() {
       _busy = true;
       _errorText = null;
@@ -148,19 +165,23 @@ class _TursoSyncFormState extends State<_TursoSyncForm> {
           conflictResolution: choice,
         );
         if (!mounted) return;
+        final resolvedBad =
+            resolved.kind == SyncOutcomeKind.error ||
+            resolved.kind == SyncOutcomeKind.corrupted;
         showAppToast(
           context,
           resolved.message,
-          tone: resolved.kind == SyncOutcomeKind.error
-              ? ToastTone.warn
-              : ToastTone.ok,
+          tone: resolvedBad ? ToastTone.warn : ToastTone.ok,
         );
-        if (resolved.kind != SyncOutcomeKind.error) {
+        if (!resolvedBad) {
           navigator.pop();
+        } else {
+          setState(() => _errorText = resolved.message);
         }
         return;
       }
-      if (outcome.kind == SyncOutcomeKind.error) {
+      if (outcome.kind == SyncOutcomeKind.error ||
+          outcome.kind == SyncOutcomeKind.corrupted) {
         setState(() => _errorText = outcome.message);
         return;
       }
@@ -194,6 +215,7 @@ class _TursoSyncFormState extends State<_TursoSyncForm> {
   }
 
   Future<void> _clearSync() async {
+    if (_busy || widget.service.isSyncing) return;
     final ok = await showAppConfirm(
       context,
       title: '停用并清除云同步配置？',
@@ -201,7 +223,7 @@ class _TursoSyncFormState extends State<_TursoSyncForm> {
       confirmText: '清除配置',
       danger: true,
     );
-    if (!ok || !mounted) return;
+    if (!ok || !mounted || _busy || widget.service.isSyncing) return;
     widget.service.clearConfig();
     showAppToast(context, '已清除 Turso 同步配置');
     Navigator.of(context).pop();
@@ -212,6 +234,7 @@ class _TursoSyncFormState extends State<_TursoSyncForm> {
     final colors = context.colors;
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
     final cfg = widget.service.config;
+    final bool busy = _busy || widget.service.isSyncing;
 
     return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(18, 4, 18, 18 + bottomInset),
@@ -223,7 +246,7 @@ class _TursoSyncFormState extends State<_TursoSyncForm> {
           const SizedBox(height: 6),
           TextField(
             controller: _urlCtrl,
-            enabled: !_busy,
+            enabled: !busy,
             keyboardType: TextInputType.url,
             style: TextStyle(color: colors.text, fontSize: 13.5),
             decoration: const InputDecoration(
@@ -235,7 +258,7 @@ class _TursoSyncFormState extends State<_TursoSyncForm> {
           const SizedBox(height: 6),
           TextField(
             controller: _tokenCtrl,
-            enabled: !_busy,
+            enabled: !busy,
             obscureText: _obscureToken,
             maxLines: 1,
             style: TextStyle(color: colors.text, fontSize: 13.5),
@@ -286,7 +309,7 @@ class _TursoSyncFormState extends State<_TursoSyncForm> {
                   ),
                   const SizedBox(width: 8),
                   GestureDetector(
-                    onTap: _busy ? null : _fillFromEnv,
+                    onTap: busy ? null : _fillFromEnv,
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 6,
@@ -335,16 +358,12 @@ class _TursoSyncFormState extends State<_TursoSyncForm> {
                     ],
                   ),
                 ),
-                IgnorePointer(
-                  ignoring: _busy,
-                  child: Opacity(
-                    opacity: _busy ? 0.5 : 1,
-                    child: AppToggle(
-                      value: _autoSync,
-                      semanticLabel: '自动同步',
-                      onChanged: (v) => setState(() => _autoSync = v),
-                    ),
-                  ),
+                AppToggle(
+                  value: _autoSync,
+                  semanticLabel: '自动同步',
+                  onChanged: busy
+                      ? null
+                      : (v) => setState(() => _autoSync = v),
                 ),
               ],
             ),
@@ -376,16 +395,16 @@ class _TursoSyncFormState extends State<_TursoSyncForm> {
           ],
           const SizedBox(height: 16),
           AppButton(
-            label: _busy ? '正在连接并同步...' : '保存并立即同步',
+            label: busy ? '正在连接并同步...' : '保存并立即同步',
             block: true,
             tall: true,
-            onPressed: _busy ? null : _saveAndSync,
+            onPressed: busy ? null : _saveAndSync,
           ),
           if (cfg.isConfigured) ...[
             const SizedBox(height: 8),
             Center(
               child: TextButton(
-                onPressed: _busy ? null : _clearSync,
+                onPressed: busy ? null : _clearSync,
                 child: Text(
                   '清除云同步配置',
                   style: TextStyle(
@@ -411,7 +430,7 @@ class _ConflictChoiceView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
-    return Padding(
+    return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(18, 4, 18, 18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -178,7 +178,8 @@ bool isInitialEmptyLedger(AppData data) {
       data.recurring.isNotEmpty ||
       data.recurringDues.isNotEmpty ||
       data.templates.isNotEmpty ||
-      data.debts.isNotEmpty) {
+      data.debts.isNotEmpty ||
+      data.tombstones.isNotEmpty) {
     return false;
   }
   final seed = seedData();
@@ -195,70 +196,165 @@ bool isInitialEmptyLedger(AppData data) {
   return sameCats && sameAccs;
 }
 
-/// 对双端并发修改执行确定性合并：按实体 id 合并，流水取 updatedAt 较新者，设置保留本机外观偏好
+/// 对双端并发修改执行确定性合并：尊重墓碑软删除、按 updatedAt 保留较新实体，外观保留本机偏好
 AppData mergeAppData(AppData local, AppData remote) {
-  final txMap = <String, LedgerTransaction>{
-    for (final t in remote.transactions) t.id: t,
-  };
-  for (final t in local.transactions) {
-    final other = txMap[t.id];
-    if (other == null || t.updatedAt >= other.updatedAt) {
+  final tombstones = <String, int>{...remote.tombstones};
+  for (final e in local.tombstones.entries) {
+    final prev = tombstones[e.key] ?? 0;
+    if (e.value > prev) {
+      tombstones[e.key] = e.value;
+    }
+  }
+
+  T pickNewer<T>(
+    T? existing,
+    int existingUpdatedAt,
+    T candidate,
+    int candidateUpdatedAt,
+  ) {
+    if (existing == null) return candidate;
+    if (candidateUpdatedAt > existingUpdatedAt) return candidate;
+    if (candidateUpdatedAt < existingUpdatedAt) return existing;
+    return local.updatedAt >= remote.updatedAt ? candidate : existing;
+  }
+
+  // 交易流水：按 id 合并并同时对同 sourceRuleId|date 去重，阻止被删除记录复活
+  final txMap = <String, LedgerTransaction>{};
+  void insertTx(LedgerTransaction t, {required bool isLocal}) {
+    final deletedAt = tombstones['tx:${t.id}'] ?? 0;
+    if (deletedAt >= t.updatedAt) return;
+    if (deletedAt > 0 && t.updatedAt > deletedAt) {
+      tombstones.remove('tx:${t.id}');
+    }
+    final prev = txMap[t.id];
+    if (prev == null) {
+      txMap[t.id] = t;
+    } else if (t.updatedAt > prev.updatedAt ||
+        (t.updatedAt == prev.updatedAt && isLocal)) {
       txMap[t.id] = t;
     }
   }
-  final mergedTx = txMap.values.toList()
+
+  for (final t in remote.transactions) {
+    insertTx(t, isLocal: false);
+  }
+  for (final t in local.transactions) {
+    insertTx(t, isLocal: true);
+  }
+
+  // 对来自同一自动周期规则的同日流水再去重一次，避免离线双端重复生成不同 id
+  final ruleDaySeen = <String, LedgerTransaction>{};
+  for (final t in txMap.values) {
+    final ruleId = t.sourceRuleId;
+    if (ruleId == null || ruleId.isEmpty) continue;
+    final key = '$ruleId|${t.date}';
+    final prev = ruleDaySeen[key];
+    if (prev == null || t.updatedAt > prev.updatedAt) {
+      ruleDaySeen[key] = t;
+    }
+  }
+  final mergedTx = txMap.values
+      .where((t) {
+        final ruleId = t.sourceRuleId;
+        if (ruleId == null || ruleId.isEmpty) return true;
+        return identical(ruleDaySeen['$ruleId|${t.date}'], t);
+      })
+      .toList()
     ..sort((a, b) {
       final d = b.date.compareTo(a.date);
       return d != 0 ? d : b.createdAt.compareTo(a.createdAt);
     });
 
-  final catMap = <String, LedgerCategory>{
-    for (final c in remote.categories) c.id: c,
-  };
+  bool aliveByTombstone(String key, int entityUpdatedAt) {
+    final deletedAt = tombstones[key] ?? 0;
+    if (deletedAt == 0) return true;
+    if (entityUpdatedAt > deletedAt) {
+      tombstones.remove(key);
+      return true;
+    }
+    return false;
+  }
+
+  final catMap = <String, LedgerCategory>{};
+  for (final c in remote.categories) {
+    if (aliveByTombstone('cat:${c.id}', c.updatedAt)) catMap[c.id] = c;
+  }
   for (final c in local.categories) {
-    catMap[c.id] = c;
+    if (!aliveByTombstone('cat:${c.id}', c.updatedAt)) continue;
+    final prev = catMap[c.id];
+    catMap[c.id] = pickNewer(prev, prev?.updatedAt ?? -1, c, c.updatedAt);
   }
 
-  final accMap = <String, Account>{
-    for (final a in remote.accounts) a.id: a,
-  };
+  final accMap = <String, Account>{};
+  for (final a in remote.accounts) {
+    if (aliveByTombstone('acc:${a.id}', a.updatedAt)) accMap[a.id] = a;
+  }
   for (final a in local.accounts) {
-    accMap[a.id] = a;
+    if (!aliveByTombstone('acc:${a.id}', a.updatedAt)) continue;
+    final prev = accMap[a.id];
+    accMap[a.id] = pickNewer(prev, prev?.updatedAt ?? -1, a, a.updatedAt);
   }
 
-  final budgetKeyMap = <String, Budget>{
-    for (final b in remote.budgets) '${b.month}|${b.categoryId}': b,
-  };
+  final budgetKeyMap = <String, Budget>{};
+  for (final b in remote.budgets) {
+    final key = '${b.month}|${b.categoryId}';
+    if (aliveByTombstone('bud:$key', b.updatedAt)) budgetKeyMap[key] = b;
+  }
   for (final b in local.budgets) {
-    budgetKeyMap['${b.month}|${b.categoryId}'] = b;
+    final key = '${b.month}|${b.categoryId}';
+    if (!aliveByTombstone('bud:$key', b.updatedAt)) continue;
+    final prev = budgetKeyMap[key];
+    budgetKeyMap[key] = pickNewer(prev, prev?.updatedAt ?? -1, b, b.updatedAt);
   }
 
-  final recMap = <String, RecurringRule>{
-    for (final r in remote.recurring) r.id: r,
-  };
+  final recMap = <String, RecurringRule>{};
+  for (final r in remote.recurring) {
+    if (aliveByTombstone('rec:${r.id}', r.updatedAt)) recMap[r.id] = r;
+  }
   for (final r in local.recurring) {
-    recMap[r.id] = r;
+    if (!aliveByTombstone('rec:${r.id}', r.updatedAt)) continue;
+    final prev = recMap[r.id];
+    recMap[r.id] = pickNewer(prev, prev?.updatedAt ?? -1, r, r.updatedAt);
   }
 
-  final dueKeyMap = <String, RecurringDue>{
-    for (final d in remote.recurringDues) '${d.ruleId}|${d.date}': d,
-  };
+  final dueKeyMap = <String, RecurringDue>{};
+  for (final d in remote.recurringDues) {
+    final key = '${d.ruleId}|${d.date}';
+    final deletedAt = tombstones['due:$key'] ?? 0;
+    if (deletedAt >= d.createdAt) continue;
+    dueKeyMap[key] = d;
+  }
   for (final d in local.recurringDues) {
-    dueKeyMap['${d.ruleId}|${d.date}'] = d;
+    final key = '${d.ruleId}|${d.date}';
+    final deletedAt = tombstones['due:$key'] ?? 0;
+    if (deletedAt >= d.createdAt) continue;
+    final prev = dueKeyMap[key];
+    dueKeyMap[key] = prev == null
+        ? d
+        : (d.createdAt >= prev.createdAt ? d : prev);
   }
 
-  final tplMap = <String, QuickTemplate>{
-    for (final t in remote.templates) t.id: t,
-  };
+  final tplMap = <String, QuickTemplate>{};
+  for (final t in remote.templates) {
+    if (aliveByTombstone('tpl:${t.id}', t.updatedAt)) tplMap[t.id] = t;
+  }
   for (final t in local.templates) {
-    tplMap[t.id] = t;
+    if (!aliveByTombstone('tpl:${t.id}', t.updatedAt)) continue;
+    final prev = tplMap[t.id];
+    tplMap[t.id] = pickNewer(prev, prev?.updatedAt ?? -1, t, t.updatedAt);
   }
 
-  final debtMap = <String, DebtPlan>{
-    for (final d in remote.debts) d.accountId: d,
-  };
+  final debtMap = <String, DebtPlan>{};
+  for (final d in remote.debts) {
+    if (aliveByTombstone('debt:${d.accountId}', d.updatedAt)) {
+      debtMap[d.accountId] = d;
+    }
+  }
   for (final d in local.debts) {
-    debtMap[d.accountId] = d;
+    if (!aliveByTombstone('debt:${d.accountId}', d.updatedAt)) continue;
+    final prev = debtMap[d.accountId];
+    debtMap[d.accountId] =
+        pickNewer(prev, prev?.updatedAt ?? -1, d, d.updatedAt);
   }
 
   final mergedBadges = <String>{
@@ -281,6 +377,7 @@ AppData mergeAppData(AppData local, AppData remote) {
       DateTime.now().millisecondsSinceEpoch,
       max(local.updatedAt, remote.updatedAt),
     ),
+    tombstones: tombstones,
   );
   return normalizeData(candidate.toJson());
 }
@@ -314,6 +411,7 @@ class TursoSyncService extends ChangeNotifier {
   late TursoSyncConfig _config;
   late SyncStatus _status;
   int _seenLocalRevision = 0;
+  int _syncEpoch = 0;
   String? _lastError;
   SyncConflictInfo? _pendingConflict;
   Future<SyncOutcome>? _inFlight;
@@ -482,6 +580,9 @@ class TursoSyncService extends ChangeNotifier {
       normalizedUrl,
     );
 
+    _syncEpoch += 1;
+    _inFlight = null;
+    _debounceTimer?.cancel();
     _pendingConflict = null;
     _lastError = null;
     _config = _config.copyWith(
@@ -512,6 +613,8 @@ class TursoSyncService extends ChangeNotifier {
   }
 
   void clearConfig() {
+    _syncEpoch += 1;
+    _inFlight = null;
     _debounceTimer?.cancel();
     _pendingConflict = null;
     _lastError = null;
@@ -527,20 +630,43 @@ class TursoSyncService extends ChangeNotifier {
   /// 触发一次同步；若存在双端冲突且未传入 [conflictResolution]，返回 [SyncOutcomeKind.conflict]
   Future<SyncOutcome> syncNow({
     SyncConflictResolution? conflictResolution,
-  }) {
-    final running = _inFlight;
-    if (running != null) return running;
-    final future = _runSync(conflictResolution: conflictResolution).whenComplete(
-      () {
+  }) async {
+    while (_inFlight != null) {
+      final running = _inFlight!;
+      if (conflictResolution == null) return running;
+      try {
+        await running;
+      } catch (_) {}
+      if (_disposed) {
+        return const SyncOutcome(
+          kind: SyncOutcomeKind.notConfigured,
+          message: '同步服务已关闭',
+        );
+      }
+    }
+    late final Future<SyncOutcome> future;
+    future = _runSync(
+      conflictResolution: conflictResolution,
+      epoch: _syncEpoch,
+    ).whenComplete(() {
+      if (identical(_inFlight, future)) {
         _inFlight = null;
-      },
-    );
+      }
+    });
     _inFlight = future;
     return future;
   }
 
+  bool _isStale(int epoch) => _disposed || epoch != _syncEpoch;
+
+  static const SyncOutcome _cancelledOutcome = SyncOutcome(
+    kind: SyncOutcomeKind.notConfigured,
+    message: '同步配置已更新，已取消过期请求',
+  );
+
   Future<SyncOutcome> _runSync({
     SyncConflictResolution? conflictResolution,
+    required int epoch,
   }) async {
     _debounceTimer?.cancel();
     if (store.corrupted) {
@@ -563,13 +689,16 @@ class TursoSyncService extends ChangeNotifier {
     _notify();
 
     try {
+      final cfg = _config;
       final client = TursoClient(
-        databaseUrl: _config.databaseUrl,
-        authToken: _config.authToken,
+        databaseUrl: cfg.databaseUrl,
+        authToken: cfg.authToken,
         transport: _transport,
       );
       await client.ensureSchema();
+      if (_isStale(epoch)) return _cancelledOutcome;
       var remote = await client.fetchSnapshot();
+      if (_isStale(epoch)) return _cancelledOutcome;
 
       // 情况 1：云端尚无数据，首次上传本机快照
       if (remote == null) {
@@ -578,9 +707,10 @@ class TursoSyncService extends ChangeNotifier {
         final payloadRaw = jsonEncode(store.data.toJson());
         final inserted = await client.insertInitialSnapshot(
           updatedAt: now,
-          deviceId: _config.deviceId,
+          deviceId: cfg.deviceId,
           payloadRaw: payloadRaw,
         );
+        if (_isStale(epoch)) return _cancelledOutcome;
         if (inserted) {
           final stillClean = store.localRevision == pushRev;
           _pendingConflict = null;
@@ -600,18 +730,14 @@ class TursoSyncService extends ChangeNotifier {
         }
         // 极端并发：恰有另一台设备刚刚初始化了云端，重新读取走后续分支
         remote = await client.fetchSnapshot();
+        if (_isStale(epoch)) return _cancelledOutcome;
         if (remote == null) {
           throw const TursoException('云端状态读取异常，请稍后重试');
         }
       }
 
       // 解析远端快照（若远端 JSON 损坏，直接报错阻断，防止破坏本机数据）
-      final AppData remoteData;
-      try {
-        remoteData = normalizeData(jsonDecode(remote.payloadRaw));
-      } catch (_) {
-        throw const TursoException('云端账本数据格式异常，已保护本地数据不被覆盖');
-      }
+      final AppData remoteData = _decodeRemoteData(remote.payloadRaw);
 
       // 情况 2：云端版本未变（remote.rev == lastSyncRev）
       if (_config.lastSyncRev > 0 && remote.rev == _config.lastSyncRev) {
@@ -630,7 +756,7 @@ class TursoSyncService extends ChangeNotifier {
         }
 
         // 本机有改动，用 CAS 推送到云端
-        return await _pushWithCas(client, remote.rev, store.data);
+        return await _pushWithCas(client, remote.rev, store.data, epoch: epoch);
       }
 
       // 情况 3：本机尚未关联过远端但本机处于空态（新设备首装）→ 自动拉取云端
@@ -644,21 +770,9 @@ class TursoSyncService extends ChangeNotifier {
         final applyRev = store.localRevision;
         // 仅在本机无并发新编辑时应用远端数据
         if (applyRev == _seenLocalRevision) {
-          store.applySyncedData(remoteData);
-          store.flushSave();
-          _seenLocalRevision = store.localRevision;
-          final now = DateTime.now().millisecondsSinceEpoch;
-          _pendingConflict = null;
-          _config = _config.copyWith(
-            lastSyncRev: remote.rev,
-            lastSyncAt: now,
-            dirty: false,
-          );
-          _status = SyncStatus.synced;
-          _persistConfig();
-          _notify();
-          return const SyncOutcome(
-            kind: SyncOutcomeKind.pulled,
+          return _applyRemoteSnapshot(
+            remoteData,
+            remote.rev,
             message: '已从云端同步最新账本',
           );
         }
@@ -685,25 +799,14 @@ class TursoSyncService extends ChangeNotifier {
 
       switch (conflictResolution) {
         case SyncConflictResolution.keepRemote:
-          store.applySyncedData(remoteData);
-          store.flushSave();
-          _seenLocalRevision = store.localRevision;
-          _pendingConflict = null;
-          _config = _config.copyWith(
-            lastSyncRev: remote.rev,
-            lastSyncAt: DateTime.now().millisecondsSinceEpoch,
-            dirty: false,
-          );
-          _status = SyncStatus.synced;
-          _persistConfig();
-          _notify();
-          return const SyncOutcome(
-            kind: SyncOutcomeKind.pulled,
+          return _applyRemoteSnapshot(
+            remoteData,
+            remote.rev,
             message: '已使用云端数据覆盖本机',
           );
 
         case SyncConflictResolution.keepLocal:
-          return await _pushWithCas(client, remote.rev, store.data);
+          return await _pushWithCas(client, remote.rev, store.data, epoch: epoch);
 
         case SyncConflictResolution.smartMerge:
           final mergeStartRev = store.localRevision;
@@ -712,15 +815,22 @@ class TursoSyncService extends ChangeNotifier {
             client,
             remote.rev,
             merged,
+            epoch: epoch,
             successKind: SyncOutcomeKind.merged,
             successMessage: '已智能合并本地与云端数据',
           );
+          if (_isStale(epoch)) return _cancelledOutcome;
           if (outcome.kind == SyncOutcomeKind.merged) {
             if (store.localRevision == mergeStartRev) {
               store.applySyncedData(merged);
               store.flushSave();
               _seenLocalRevision = store.localRevision;
             } else {
+              // 推送合并快照期间本机又有新编辑：立刻二次合并远端与当前最新本地数据后再排期上传，防止丢弃远端变更
+              final nextMerged = mergeAppData(store.data, remoteData);
+              store.applySyncedData(nextMerged);
+              store.flushSave();
+              _seenLocalRevision = store.localRevision;
               _config = _config.copyWith(dirty: true);
               _status = SyncStatus.idle;
               _persistConfig();
@@ -731,16 +841,19 @@ class TursoSyncService extends ChangeNotifier {
           return outcome;
       }
     } on FormatException catch (e) {
+      if (_isStale(epoch)) return _cancelledOutcome;
       _lastError = e.message;
       _status = SyncStatus.error;
       _notify();
       return SyncOutcome(kind: SyncOutcomeKind.error, message: e.message);
     } on TursoException catch (e) {
+      if (_isStale(epoch)) return _cancelledOutcome;
       _lastError = e.message;
       _status = SyncStatus.error;
       _notify();
       return SyncOutcome(kind: SyncOutcomeKind.error, message: e.message);
     } catch (_) {
+      if (_isStale(epoch)) return _cancelledOutcome;
       const msg = '云同步失败，本地数据已安全保留';
       _lastError = msg;
       _status = SyncStatus.error;
@@ -749,10 +862,39 @@ class TursoSyncService extends ChangeNotifier {
     }
   }
 
+  AppData _decodeRemoteData(String payloadRaw) {
+    try {
+      return normalizeData(jsonDecode(payloadRaw));
+    } catch (_) {
+      throw const TursoException('云端账本数据格式异常，已保护本地数据不被覆盖');
+    }
+  }
+
+  SyncOutcome _applyRemoteSnapshot(
+    AppData remoteData,
+    int remoteRev, {
+    required String message,
+  }) {
+    store.applySyncedData(remoteData);
+    store.flushSave();
+    _seenLocalRevision = store.localRevision;
+    _pendingConflict = null;
+    _config = _config.copyWith(
+      lastSyncRev: remoteRev,
+      lastSyncAt: DateTime.now().millisecondsSinceEpoch,
+      dirty: false,
+    );
+    _status = SyncStatus.synced;
+    _persistConfig();
+    _notify();
+    return SyncOutcome(kind: SyncOutcomeKind.pulled, message: message);
+  }
+
   Future<SyncOutcome> _pushWithCas(
     TursoClient client,
     int expectedRemoteRev,
     AppData payloadData, {
+    required int epoch,
     SyncOutcomeKind successKind = SyncOutcomeKind.pushed,
     String successMessage = '已同步到云端',
   }) async {
@@ -766,10 +908,12 @@ class TursoSyncService extends ChangeNotifier {
       deviceId: _config.deviceId,
       payloadRaw: jsonEncode(payloadData.toJson()),
     );
+    if (_isStale(epoch)) return _cancelledOutcome;
     if (!ok) {
       final latest = await client.fetchSnapshot();
+      if (_isStale(epoch)) return _cancelledOutcome;
       if (latest != null) {
-        final latestData = normalizeData(jsonDecode(latest.payloadRaw));
+        final latestData = _decodeRemoteData(latest.payloadRaw);
         final conflict = SyncConflictInfo(
           remoteSnapshot: latest,
           remoteData: latestData,
@@ -805,6 +949,8 @@ class TursoSyncService extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _syncEpoch += 1;
+    _inFlight = null;
     _debounceTimer?.cancel();
     store.removeListener(_onStoreChanged);
     super.dispose();

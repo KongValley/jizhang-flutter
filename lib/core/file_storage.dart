@@ -26,13 +26,24 @@ class FileStorageAdapter implements StorageAdapter {
 
   @override
   String? readRaw(String key) {
-    final file = _fileFor(key);
-    if (!file.existsSync()) return null;
+    var file = _fileFor(key);
+    final bak = _fileFor('$key.bak');
+    if (!file.existsSync()) {
+      if (bak.existsSync()) {
+        // 若上次替换期间意外中断，尝试从 .bak 恢复读取
+        file = bak;
+      } else {
+        return null;
+      }
+    }
     final List<int> bytes;
     try {
       bytes = file.readAsBytesSync();
     } catch (_) {
       throw const DataCorruptedException('<io-error>');
+    }
+    if (bytes.isEmpty) {
+      throw const DataCorruptedException('<empty-file>');
     }
     try {
       return utf8.decode(bytes);
@@ -47,22 +58,40 @@ class FileStorageAdapter implements StorageAdapter {
 
   @override
   bool writeRaw(String key, String value) {
+    final target = _fileFor(key);
+    final tmp = File(
+      '${target.path}.tmp.${pid}_${DateTime.now().microsecondsSinceEpoch}',
+    );
+    final bak = _fileFor('$key.bak');
     try {
       if (!directory.existsSync()) {
         directory.createSync(recursive: true);
       }
-      final target = _fileFor(key);
-      final tmp = File('${target.path}.tmp');
       tmp.writeAsStringSync(value, encoding: utf8, flush: true);
       if (target.existsSync()) {
-        // Windows 上 rename 到已存在文件在部分文件系统下需安全替换
+        // 优先直接原子重命名；若被文件系统拒绝再走 .bak 保护性换名，绝不原地截断主文件
         try {
           tmp.renameSync(target.path);
         } catch (_) {
-          target.writeAsStringSync(value, encoding: utf8, flush: true);
-          if (tmp.existsSync()) {
+          if (bak.existsSync()) {
             try {
-              tmp.deleteSync();
+              bak.deleteSync();
+            } catch (_) {}
+          }
+          target.renameSync(bak.path);
+          try {
+            tmp.renameSync(target.path);
+          } catch (_) {
+            if (!target.existsSync() && bak.existsSync()) {
+              try {
+                bak.renameSync(target.path);
+              } catch (_) {}
+            }
+            rethrow;
+          }
+          if (bak.existsSync()) {
+            try {
+              bak.deleteSync();
             } catch (_) {}
           }
         }
@@ -72,6 +101,12 @@ class FileStorageAdapter implements StorageAdapter {
       return true;
     } catch (_) {
       return false;
+    } finally {
+      if (tmp.existsSync()) {
+        try {
+          tmp.deleteSync();
+        } catch (_) {}
+      }
     }
   }
 }

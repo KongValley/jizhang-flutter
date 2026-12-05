@@ -91,11 +91,18 @@ class AppStore extends ChangeNotifier {
     return pendingDues + pendingRules;
   }
 
+  /// 本地有未物化到期规则，或在恢复前台跨日后补算一次周期账单
+  void processDueRecurringIfNeeded() {
+    if (_corrupted || _disposed) return;
+    _processDueRecurring();
+  }
+
   void _commit(
     AppData next, {
     bool scheduleSave = true,
     bool countAsLocalMutation = true,
   }) {
+    if (_disposed) return;
     _data = next;
     if (countAsLocalMutation) {
       _localRevision += 1;
@@ -103,9 +110,63 @@ class AppStore extends ChangeNotifier {
     if (scheduleSave && !_corrupted) {
       _saver.schedule(_data);
     }
-    if (!_disposed) {
-      notifyListeners();
+    notifyListeners();
+  }
+
+  Map<String, int> _withTombstones(
+    Map<String, int> current, {
+    Map<String, int> add = const {},
+    Iterable<String> remove = const [],
+  }) {
+    if (add.isEmpty && remove.isEmpty) return current;
+    final next = Map<String, int>.from(current);
+    for (final k in remove) {
+      next.remove(k);
     }
+    next.addAll(add);
+    if (next.length > 1000) {
+      final sorted = next.entries.toList()
+        ..sort((a, b) => b.value.compareTo(a.value));
+      next
+        ..clear()
+        ..addEntries(sorted.take(1000));
+    }
+    return next;
+  }
+
+  ({
+    List<RecurringRule> recurring,
+    List<RecurringDue> recurringDues,
+    Map<String, int> addedTombstones,
+  }) _pruneRecurringAndDues(
+    AppData d,
+    bool Function(RecurringRule r) removeWhere,
+    int now,
+  ) {
+    final removedIds = <String>{};
+    final remaining = <RecurringRule>[];
+    final added = <String, int>{};
+    for (final r in d.recurring) {
+      if (removeWhere(r)) {
+        removedIds.add(r.id);
+        added['rec:${r.id}'] = now;
+      } else {
+        remaining.add(r);
+      }
+    }
+    final remainingDues = <RecurringDue>[];
+    for (final x in d.recurringDues) {
+      if (removedIds.contains(x.ruleId)) {
+        added['due:${x.ruleId}|${x.date}'] = now;
+      } else {
+        remainingDues.add(x);
+      }
+    }
+    return (
+      recurring: remaining,
+      recurringDues: remainingDues,
+      addedTombstones: added,
+    );
   }
 
   void _patch(AppData Function(AppData d) fn) {
@@ -177,7 +238,7 @@ class AppStore extends ChangeNotifier {
           postedKeys.add(signKey);
           newTx.add(
             LedgerTransaction(
-              id: uid('t-'),
+              id: 't-auto-${rule.id}-$date',
               type: rule.type.toTxType,
               amount: rule.amount,
               categoryId: rule.categoryId,
@@ -288,9 +349,11 @@ class AppStore extends ChangeNotifier {
   }
 
   void deleteTransaction(String id) {
+    final now = DateTime.now().millisecondsSinceEpoch;
     _patch(
       (d) => d.copyWith(
         transactions: d.transactions.where((t) => t.id != id).toList(),
+        tombstones: _withTombstones(d.tombstones, add: {'tx:$id': now}),
       ),
     );
   }
@@ -332,6 +395,7 @@ class AppStore extends ChangeNotifier {
     required String color,
     required MoneyType type,
   }) {
+    final now = DateTime.now().millisecondsSinceEpoch;
     _patch(
       (d) => d.copyWith(
         categories: [
@@ -342,6 +406,7 @@ class AppStore extends ChangeNotifier {
             icon: icon,
             color: color,
             type: type,
+            updatedAt: now,
           ),
         ],
       ),
@@ -356,6 +421,7 @@ class AppStore extends ChangeNotifier {
     MoneyType? type,
     bool? archived,
   }) {
+    final now = DateTime.now().millisecondsSinceEpoch;
     _patch(
       (d) => d.copyWith(
         categories: d.categories
@@ -367,6 +433,7 @@ class AppStore extends ChangeNotifier {
                       color: color,
                       type: type,
                       archived: archived,
+                      updatedAt: now,
                     )
                   : c,
             )
@@ -376,18 +443,24 @@ class AppStore extends ChangeNotifier {
   }
 
   void deleteCategory(String id) {
+    final now = DateTime.now().millisecondsSinceEpoch;
     _patch((d) {
-      final remainingRecurring =
-          d.recurring.where((r) => r.categoryId != id).toList();
-      final ruleIds = remainingRecurring.map((r) => r.id).toSet();
+      final pruned = _pruneRecurringAndDues(d, (r) => r.categoryId == id, now);
+      final removedTombstones = <String, int>{
+        'cat:$id': now,
+        ...pruned.addedTombstones,
+        for (final b in d.budgets)
+          if (b.categoryId == id) 'bud:${b.month}|${b.categoryId}': now,
+        for (final t in d.templates)
+          if (t.categoryId == id) 'tpl:${t.id}': now,
+      };
       return d.copyWith(
         categories: d.categories.where((c) => c.id != id).toList(),
-        // 连带清理引用该分类的预算 / 周期规则 / 待办 / 模板，避免悬空引用
         budgets: d.budgets.where((b) => b.categoryId != id).toList(),
-        recurring: remainingRecurring,
-        recurringDues:
-            d.recurringDues.where((x) => ruleIds.contains(x.ruleId)).toList(),
+        recurring: pruned.recurring,
+        recurringDues: pruned.recurringDues,
         templates: d.templates.where((t) => t.categoryId != id).toList(),
+        tombstones: _withTombstones(d.tombstones, add: removedTombstones),
       );
     });
   }
@@ -401,6 +474,7 @@ class AppStore extends ChangeNotifier {
     required int initialBalance,
     int? dueDay,
   }) {
+    final now = DateTime.now().millisecondsSinceEpoch;
     _patch(
       (d) => d.copyWith(
         accounts: [
@@ -412,6 +486,7 @@ class AppStore extends ChangeNotifier {
             nature: nature,
             initialBalance: initialBalance,
             dueDay: dueDay,
+            updatedAt: now,
           ),
         ],
       ),
@@ -427,6 +502,7 @@ class AppStore extends ChangeNotifier {
     Object? dueDay = _patchUnset,
     bool? archived,
   }) {
+    final now = DateTime.now().millisecondsSinceEpoch;
     _patch(
       (d) => d.copyWith(
         accounts: d.accounts
@@ -441,6 +517,7 @@ class AppStore extends ChangeNotifier {
                           ? a.dueDay
                           : dueDay as int?,
                       archived: archived,
+                      updatedAt: now,
                     )
                   : a,
             )
@@ -450,18 +527,24 @@ class AppStore extends ChangeNotifier {
   }
 
   void deleteAccount(String id) {
+    final now = DateTime.now().millisecondsSinceEpoch;
     _patch((d) {
-      final remainingRecurring =
-          d.recurring.where((r) => r.accountId != id).toList();
-      final ruleIds = remainingRecurring.map((r) => r.id).toSet();
+      final pruned = _pruneRecurringAndDues(d, (r) => r.accountId == id, now);
+      final removedTombstones = <String, int>{
+        'acc:$id': now,
+        ...pruned.addedTombstones,
+        for (final p in d.debts)
+          if (p.accountId == id) 'debt:$id': now,
+        for (final t in d.templates)
+          if (t.accountId == id) 'tpl:${t.id}': now,
+      };
       return d.copyWith(
         accounts: d.accounts.where((a) => a.id != id).toList(),
-        // 连带清理引用该账户的计划 / 周期规则 / 待办 / 模板，避免留下悬空引用
         debts: d.debts.where((p) => p.accountId != id).toList(),
-        recurring: remainingRecurring,
-        recurringDues:
-            d.recurringDues.where((x) => ruleIds.contains(x.ruleId)).toList(),
+        recurring: pruned.recurring,
+        recurringDues: pruned.recurringDues,
         templates: d.templates.where((t) => t.accountId != id).toList(),
+        tombstones: _withTombstones(d.tombstones, add: removedTombstones),
       );
     });
   }
@@ -469,35 +552,68 @@ class AppStore extends ChangeNotifier {
   /* ---------------- 预算操作 ---------------- */
 
   void setBudget(String month, String categoryId, int amount) {
+    setBudgets(month, {categoryId: amount});
+  }
+
+  /// 批量写入单月预算（单次提交与落盘），<=0 表示删除
+  void setBudgets(String month, Map<String, int> categoryAmounts) {
+    if (categoryAmounts.isEmpty) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
     _patch((d) {
-      Budget? existing;
-      final rest = <Budget>[];
+      final existingByCat = <String, Budget>{};
+      final kept = <Budget>[];
       for (final b in d.budgets) {
-        if (b.month == month && b.categoryId == categoryId) {
-          existing = b;
+        if (b.month == month && categoryAmounts.containsKey(b.categoryId)) {
+          existingByCat[b.categoryId] = b;
         } else {
-          rest.add(b);
+          kept.add(b);
         }
       }
-      if (amount <= 0) return d.copyWith(budgets: rest);
+      final addedBudgets = <Budget>[];
+      final addedTombs = <String, int>{};
+      final clearedTombs = <String>[];
+      for (final entry in categoryAmounts.entries) {
+        final catId = entry.key;
+        final amount = entry.value;
+        final key = 'bud:$month|$catId';
+        if (amount <= 0) {
+          addedTombs[key] = now;
+        } else {
+          clearedTombs.add(key);
+          addedBudgets.add(
+            Budget(
+              id: existingByCat[catId]?.id ?? uid('b-'),
+              month: month,
+              categoryId: catId,
+              amount: amount,
+              updatedAt: now,
+            ),
+          );
+        }
+      }
       return d.copyWith(
-        budgets: [
-          ...rest,
-          Budget(
-            id: existing?.id ?? uid('b-'),
-            month: month,
-            categoryId: categoryId,
-            amount: amount,
-          ),
-        ],
+        budgets: [...kept, ...addedBudgets],
+        tombstones: _withTombstones(
+          d.tombstones,
+          add: addedTombs,
+          remove: clearedTombs,
+        ),
       );
     });
   }
 
   void removeBudget(String id) {
-    _patch(
-      (d) => d.copyWith(budgets: d.budgets.where((b) => b.id != id).toList()),
-    );
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _patch((d) {
+      final addedTombs = <String, int>{
+        for (final b in d.budgets)
+          if (b.id == id) 'bud:${b.month}|${b.categoryId}': now,
+      };
+      return d.copyWith(
+        budgets: d.budgets.where((b) => b.id != id).toList(),
+        tombstones: _withTombstones(d.tombstones, add: addedTombs),
+      );
+    });
   }
 
   /* ---------------- 周期账单操作 ---------------- */
@@ -519,6 +635,7 @@ class AppStore extends ChangeNotifier {
   }) {
     final normalizedEnd =
         (endDate != null && endDate.isNotEmpty) ? endDate : null;
+    final now = DateTime.now().millisecondsSinceEpoch;
     _patch(
       (d) => d.copyWith(
         recurring: [
@@ -538,11 +655,13 @@ class AppStore extends ChangeNotifier {
             endDate: normalizedEnd,
             auto: auto,
             enabled: enabled,
-            createdAt: DateTime.now().millisecondsSinceEpoch,
+            createdAt: now,
+            updatedAt: now,
           ),
         ],
       ),
     );
+    processDueRecurringIfNeeded();
   }
 
   void updateRecurring(
@@ -561,6 +680,7 @@ class AppStore extends ChangeNotifier {
     bool? auto,
     bool? enabled,
   }) {
+    final now = DateTime.now().millisecondsSinceEpoch;
     _patch(
       (d) => d.copyWith(
         recurring: d.recurring
@@ -589,27 +709,30 @@ class AppStore extends ChangeNotifier {
                 endDate: nextEnd,
                 auto: auto,
                 enabled: enabled,
+                updatedAt: now,
               );
             })
             .toList(),
       ),
     );
+    processDueRecurringIfNeeded();
   }
 
   void deleteRecurring(String id) {
+    final now = DateTime.now().millisecondsSinceEpoch;
     _patch((d) {
-      final remaining = d.recurring.where((r) => r.id != id).toList();
-      final ruleIds = remaining.map((r) => r.id).toSet();
+      final pruned = _pruneRecurringAndDues(d, (r) => r.id == id, now);
       return d.copyWith(
-        recurring: remaining,
-        recurringDues:
-            d.recurringDues.where((x) => ruleIds.contains(x.ruleId)).toList(),
+        recurring: pruned.recurring,
+        recurringDues: pruned.recurringDues,
+        tombstones: _withTombstones(d.tombstones, add: pruned.addedTombstones),
       );
     });
   }
 
   /// 处理待确认周期账单：post = 入账，skip = 跳过
   void resolveRecurringDue(String dueId, {required bool post}) {
+    final now = DateTime.now().millisecondsSinceEpoch;
     _patch((d) {
       RecurringDue? due;
       for (final x in d.recurringDues) {
@@ -628,7 +751,6 @@ class AppStore extends ChangeNotifier {
       }
       var transactions = d.transactions;
       if (post && rule != null) {
-        final now = DateTime.now().millisecondsSinceEpoch;
         transactions = [
           LedgerTransaction(
             id: uid('t-'),
@@ -648,6 +770,10 @@ class AppStore extends ChangeNotifier {
       return d.copyWith(
         transactions: transactions,
         recurringDues: d.recurringDues.where((x) => x.id != dueId).toList(),
+        tombstones: _withTombstones(
+          d.tombstones,
+          add: {'due:${due.ruleId}|${due.date}': now},
+        ),
       );
     });
   }
@@ -662,6 +788,7 @@ class AppStore extends ChangeNotifier {
     required String accountId,
     required String note,
   }) {
+    final now = DateTime.now().millisecondsSinceEpoch;
     _patch(
       (d) => d.copyWith(
         templates: [
@@ -674,7 +801,8 @@ class AppStore extends ChangeNotifier {
             categoryId: categoryId,
             accountId: accountId,
             note: note,
-            createdAt: DateTime.now().millisecondsSinceEpoch,
+            createdAt: now,
+            updatedAt: now,
           ),
         ],
       ),
@@ -682,9 +810,11 @@ class AppStore extends ChangeNotifier {
   }
 
   void deleteTemplate(String id) {
+    final now = DateTime.now().millisecondsSinceEpoch;
     _patch(
       (d) => d.copyWith(
         templates: d.templates.where((t) => t.id != id).toList(),
+        tombstones: _withTombstones(d.tombstones, add: {'tpl:$id': now}),
       ),
     );
   }
@@ -698,33 +828,72 @@ class AppStore extends ChangeNotifier {
     required double apr,
     String? targetDate,
   }) {
+    saveDebtAccountAndPlan(
+      accountId,
+      savePlan: true,
+      principal: principal,
+      monthlyPayment: monthlyPayment,
+      apr: apr,
+      targetDate: targetDate,
+    );
+  }
+
+  /// 原子更新账户还款日与还款计划，合并为单次状态提交
+  void saveDebtAccountAndPlan(
+    String accountId, {
+    bool updateDueDay = false,
+    int? dueDay,
+    bool savePlan = false,
+    int principal = 0,
+    int monthlyPayment = 0,
+    double apr = 0,
+    String? targetDate,
+  }) {
+    final now = DateTime.now().millisecondsSinceEpoch;
     _patch((d) {
-      DebtPlan? existing;
-      for (final p in d.debts) {
-        if (p.accountId == accountId) {
-          existing = p;
-          break;
-        }
+      var accounts = d.accounts;
+      if (updateDueDay) {
+        accounts = accounts
+            .map(
+              (a) => a.id == accountId
+                  ? a.copyWith(dueDay: dueDay, updatedAt: now)
+                  : a,
+            )
+            .toList();
       }
-      final next = DebtPlan(
-        id: existing?.id ?? uid('dp-'),
-        accountId: accountId,
-        principal: max(0, principal),
-        monthlyPayment: max(0, monthlyPayment),
-        apr: clampDouble(apr, 0, 100),
-        targetDate: targetDate,
-        createdAt: existing?.createdAt ?? DateTime.now().millisecondsSinceEpoch,
-      );
-      return d.copyWith(
-        debts: [...d.debts.where((p) => p.accountId != accountId), next],
-      );
+      var debts = d.debts;
+      var tombstones = d.tombstones;
+      if (savePlan) {
+        DebtPlan? existing;
+        for (final p in debts) {
+          if (p.accountId == accountId) {
+            existing = p;
+            break;
+          }
+        }
+        final next = DebtPlan(
+          id: existing?.id ?? uid('dp-'),
+          accountId: accountId,
+          principal: max(0, principal),
+          monthlyPayment: max(0, monthlyPayment),
+          apr: clampDouble(apr, 0, 100),
+          targetDate: targetDate,
+          createdAt: existing?.createdAt ?? now,
+          updatedAt: now,
+        );
+        debts = [...debts.where((p) => p.accountId != accountId), next];
+        tombstones = _withTombstones(tombstones, remove: ['debt:$accountId']);
+      }
+      return d.copyWith(accounts: accounts, debts: debts, tombstones: tombstones);
     });
   }
 
   void deleteDebtPlan(String accountId) {
+    final now = DateTime.now().millisecondsSinceEpoch;
     _patch(
       (d) => d.copyWith(
         debts: d.debts.where((p) => p.accountId != accountId).toList(),
+        tombstones: _withTombstones(d.tombstones, add: {'debt:$accountId': now}),
       ),
     );
   }
@@ -763,26 +932,37 @@ class AppStore extends ChangeNotifier {
 
   /// 恢复备份：解除只读保护并立即调度落盘
   void replaceData(AppData next) {
+    if (_disposed) return;
     _corrupted = false;
     _saveFailed = false;
     _commit(
       next.copyWith(updatedAt: DateTime.now().millisecondsSinceEpoch),
     );
+    _processDueRecurring();
   }
 
   /// 应用云端同步拉取的数据：不递增 [localRevision]，避免触发自动回传
   void applySyncedData(AppData next) {
-    if (_corrupted) return;
+    if (_corrupted || _disposed) return;
     _saveFailed = false;
     _commit(next, countAsLocalMutation: false);
   }
 
   void clearTransactions() {
+    final now = DateTime.now().millisecondsSinceEpoch;
     _patch(
       (d) => d.copyWith(
         transactions: const [],
         budgets: const [],
         recurringDues: const [],
+        tombstones: _withTombstones(
+          d.tombstones,
+          add: {
+            for (final t in d.transactions) 'tx:${t.id}': now,
+            for (final b in d.budgets) 'bud:${b.month}|${b.categoryId}': now,
+            for (final x in d.recurringDues) 'due:${x.ruleId}|${x.date}': now,
+          },
+        ),
       ),
     );
   }

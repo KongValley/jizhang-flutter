@@ -1,8 +1,11 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:jizhang_app/core/file_storage.dart';
 import 'package:jizhang_app/core/models.dart';
 import 'package:jizhang_app/core/storage.dart';
+import 'package:jizhang_app/core/utils.dart';
 
 void main() {
   group('seedData', () {
@@ -344,6 +347,155 @@ void main() {
       final restored = normalizeData(parsed);
       expect(restored.transactions, hasLength(3));
       expect(restored.transactions[0].toAccountId, d.accounts[1].id);
+    });
+
+    test('toCsv 转义公式注入前缀但保留数值列纯数字', () {
+      final d = seedData();
+      final unsafe = d.copyWith(
+        transactions: [
+          LedgerTransaction(
+            id: 'f1',
+            type: TxType.expense,
+            amount: 1200,
+            categoryId: d.categories[0].id,
+            accountId: d.accounts[0].id,
+            note: '=CMD|calc',
+            date: '2026-03-01',
+            createdAt: 1,
+            updatedAt: 1,
+          ),
+          LedgerTransaction(
+            id: 'f2',
+            type: TxType.adjust,
+            amount: -300,
+            categoryId: '',
+            accountId: d.accounts[0].id,
+            note: '+100',
+            date: '2026-03-02',
+            createdAt: 2,
+            updatedAt: 2,
+          ),
+        ],
+      );
+      final csv = toCsv(unsafe);
+      expect(csv, contains("'=CMD|calc"));
+      expect(csv, contains("'+100"));
+      // 金额列保持纯数值（不被加前导单引号）
+      expect(csv, contains(',-3.00,'));
+    });
+  });
+
+  group('金额四舍五入与边界校验', () {
+    test('formatMoney / signedYuan 在微小负数下不会出现 -0.00，整数元四舍五入准确', () {
+      expect(formatMoney(-0.4), '0.00');
+      expect(signedYuan(-0.4), '¥0.00');
+      expect(formatMoney(149, decimals: 0), '1');
+      expect(formatMoney(150, decimals: 0), '2');
+      expect(formatMoney(-150, decimals: 0), '-2');
+    });
+
+    test('normalizeData 拒绝缺少转入账户或转出等于转入的转账记录，并钳制超大金额', () {
+      final validAcc = seedData().accounts[0].id;
+      final normalized = normalizeData({
+        'version': dataVersion,
+        'transactions': [
+          {
+            'id': 'bad-no-to',
+            'type': 'transfer',
+            'amount': 100,
+            'categoryId': '',
+            'accountId': validAcc,
+            'date': '2026-03-01',
+            'createdAt': 1,
+            'updatedAt': 1,
+          },
+          {
+            'id': 'bad-self',
+            'type': 'transfer',
+            'amount': 100,
+            'categoryId': '',
+            'accountId': validAcc,
+            'toAccountId': validAcc,
+            'date': '2026-03-01',
+            'createdAt': 2,
+            'updatedAt': 2,
+          },
+          {
+            'id': 'huge-ok',
+            'type': 'expense',
+            'amount': 1e30,
+            'categoryId': 'c-food',
+            'accountId': validAcc,
+            'date': '2026-03-01',
+            'createdAt': 3,
+            'updatedAt': 3,
+          },
+        ],
+        'categories': const [],
+        'accounts': const [],
+        'budgets': const [],
+      });
+      expect(normalized.transactions, hasLength(1));
+      expect(normalized.transactions.single.id, 'huge-ok');
+      expect(normalized.transactions.single.amount, maxSafeCents);
+    });
+
+    test('FileStorageAdapter 原子写入无残留 .tmp、主文件丢失时可从 .bak 恢复，0 字节触发损坏异常', () async {
+      final dir = await Directory.systemTemp.createTemp('jizhang_fs_test_');
+      try {
+        final adapter = FileStorageAdapter(dir);
+        final d1 = seedData().copyWith(
+          transactions: [
+            LedgerTransaction(
+              id: 't1',
+              type: TxType.expense,
+              amount: 100,
+              categoryId: 'c-food',
+              accountId: 'a-cash',
+              note: '第一版',
+              date: '2026-03-01',
+              createdAt: 1,
+              updatedAt: 1,
+            ),
+          ],
+        );
+        final d2 = d1.copyWith(
+          transactions: [
+            d1.transactions.first.copyWith(note: '第二版'),
+          ],
+        );
+        expect(saveData(adapter, d1), isTrue);
+        expect(saveData(adapter, d2), isTrue);
+
+        final mainFile = File('${dir.path}${Platform.pathSeparator}$storageKey');
+        final bakFile = File('${mainFile.path}.bak');
+        expect(mainFile.existsSync(), isTrue);
+        expect(mainFile.readAsStringSync(), contains('第二版'));
+        expect(
+          dir.listSync().where((e) => e.path.contains('.tmp')),
+          isEmpty,
+        );
+
+        // 模拟换名中断（主文件缺失但保留有 .bak）：应自动从 .bak 恢复读取
+        mainFile.deleteSync();
+        bakFile.writeAsStringSync(toBackup(d1), flush: true);
+        expect(loadData(adapter).transactions.single.note, '第一版');
+
+        // 0 字节主文件必须触发损坏保护，不误当作全新空账本
+        mainFile.writeAsStringSync('');
+        expect(
+          () => loadData(adapter),
+          throwsA(
+            isA<DataCorruptedException>().having(
+              (e) => e.raw,
+              'raw',
+              '<empty-file>',
+            ),
+          ),
+        );
+      } finally {
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      }
     });
   });
 }

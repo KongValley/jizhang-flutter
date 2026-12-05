@@ -641,5 +641,28 @@ void main() {
       ], 1000, today: '2026-03-09');
       expect(os.streak, 3);
     });
+
+    test('forecastPayoff 复利循环与 parseQuickAdd 备注保留元字验证', () {
+      // 本金 1000 元，月供 600 元，年利率 12%（月利率 1%）
+      // 第 1 月：100000 + 1000(利息) - 60000 = 41000
+      // 第 2 月：41000 + 410(利息) - 41410 = 0；总利息 = 1000 + 410 = 1410
+      final f = forecastPayoff(100000, 60000, aprPercent: 12);
+      expect(f.months, 2);
+      expect(f.totalInterest, 1410);
+
+      const cats = [
+        LedgerCategory(
+          id: 'c-food',
+          name: '餐饮',
+          icon: 'food',
+          color: '#f00',
+          type: MoneyType.expense,
+        ),
+      ];
+      final q1 = parseQuickAdd('地铁 10元 买元气森林', cats);
+      expect(q1?.amount, 1000);
+      expect(q1?.note, '地铁 买元气森林');
+      expect(parseQuickAdd('午饭 ¥32.5', cats)?.amount, 3250);
+    });
   });
 }

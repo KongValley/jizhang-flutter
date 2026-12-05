@@ -1,9 +1,11 @@
 /// 底部导航（`.tabbar`）：明细 / 统计 / 记一笔 / 预算 / 我的。
 library;
 
+import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 
 import '../theme/app_theme.dart';
 import 'app_icons.dart';
@@ -49,13 +51,17 @@ class AppTabBar extends StatelessWidget {
     final AppColors colors = context.colors;
     final double safeBottom =
         MediaQuery.maybePaddingOf(context)?.bottom ?? 0;
+    final double scale = MediaQuery.textScalerOf(context)
+        .scale(1)
+        .clamp(1.0, 2.0);
+    final double rowH = math.max(_rowHeight, 44 + 18 * scale);
     return Align(
       alignment: Alignment.bottomCenter,
       heightFactor: 1,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: AppTheme.contentMaxWidth),
         child: SizedBox(
-          height: _protrusion + height + safeBottom,
+          height: _protrusion + rowH + 5 + safeBottom,
           child: Material(
             type: MaterialType.transparency,
             child: Stack(
@@ -83,11 +89,12 @@ class AppTabBar extends StatelessWidget {
                   left: 8,
                   right: 8,
                   top: _protrusion + 1,
-                  height: _rowHeight,
+                  height: rowH,
                   child: Row(
                     children: <Widget>[
                       Expanded(
                         child: _TabItem(
+                          sortOrder: 0,
                           icon: 'list',
                           label: '明细',
                           active: tab == TabKey.home,
@@ -96,6 +103,7 @@ class AppTabBar extends StatelessWidget {
                       ),
                       Expanded(
                         child: _TabItem(
+                          sortOrder: 1,
                           icon: 'chart',
                           label: '统计',
                           active: tab == TabKey.stats,
@@ -105,6 +113,7 @@ class AppTabBar extends StatelessWidget {
                       const Expanded(child: SizedBox.shrink()),
                       Expanded(
                         child: _TabItem(
+                          sortOrder: 3,
                           icon: 'target',
                           label: '预算',
                           active: tab == TabKey.budget,
@@ -114,6 +123,7 @@ class AppTabBar extends StatelessWidget {
                       ),
                       Expanded(
                         child: _TabItem(
+                          sortOrder: 4,
                           icon: 'user',
                           label: '我的',
                           active: tab == TabKey.settings,
@@ -142,6 +152,7 @@ class AppTabBar extends StatelessWidget {
 /// 单个导航项（`.tab`）：图标在上、文字在下，选中时变主色、线条加粗。
 class _TabItem extends StatelessWidget {
   const _TabItem({
+    required this.sortOrder,
     required this.icon,
     required this.label,
     required this.active,
@@ -149,6 +160,7 @@ class _TabItem extends StatelessWidget {
     this.badge = 0,
   });
 
+  final double sortOrder;
   final String icon;
   final String label;
   final bool active;
@@ -159,6 +171,7 @@ class _TabItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final AppColors colors = context.colors;
     return Semantics(
+      sortKey: OrdinalSortKey(sortOrder),
       button: true,
       selected: active,
       label: label,
@@ -171,9 +184,10 @@ class _TabItem extends StatelessWidget {
         hoverColor: colors.text.withValues(alpha: 0.04),
         highlightColor: colors.text.withValues(alpha: 0.06),
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
+          padding: const EdgeInsets.symmetric(vertical: 4),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               SizedBox(
                 width: 22,
@@ -212,9 +226,9 @@ class _TabItem extends StatelessWidget {
                   fontSize: 10.5,
                   fontWeight: FontWeight.w400,
                   letterSpacing: 0.2,
-                  height: 1.45,
+                  height: 1.35,
                 ),
-                child: Text(label),
+                child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
               ),
             ],
           ),
@@ -233,9 +247,8 @@ class _Badge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 15,
-      constraints: const BoxConstraints(minWidth: 15),
-      padding: const EdgeInsets.symmetric(horizontal: 4),
+      constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: context.colors.expense,
@@ -243,6 +256,7 @@ class _Badge extends StatelessWidget {
       ),
       child: Text(
         count > 9 ? '9+' : '$count',
+        textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.35),
         style: const TextStyle(
           color: Colors.white,
           fontSize: 9,
@@ -277,6 +291,7 @@ class _FabState extends State<_Fab> {
   @override
   Widget build(BuildContext context) {
     return Semantics(
+      sortKey: const OrdinalSortKey(2),
       button: true,
       label: '记一笔',
       onTap: widget.onTap,

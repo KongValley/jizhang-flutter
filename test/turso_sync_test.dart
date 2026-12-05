@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -705,5 +706,353 @@ void main() {
       sync4.dispose();
       store4.dispose();
     });
+
+    test('URL 校验与 Token 脱敏边界：大小写协议、去查询串、禁明文 HTTP、短 Token 脱敏', () {
+      expect(
+        normalizeTursoBaseUrl('LIBSQL://my-db.turso.io/path?foo=bar#frag'),
+        'https://my-db.turso.io/path',
+      );
+      expect(
+        normalizeTursoBaseUrl('TURSO://user:pass@my-db.turso.io'),
+        'https://my-db.turso.io',
+      );
+      expect(
+        normalizeTursoBaseUrl('http://127.0.0.1:8080/'),
+        'http://127.0.0.1:8080',
+      );
+      expect(
+        () => normalizeTursoBaseUrl('http://example.com'),
+        throwsFormatException,
+      );
+
+      expect(
+        const TursoEnvConfig(databaseUrl: '', authToken: 'a').maskedToken,
+        '***',
+      );
+      expect(
+        const TursoEnvConfig(databaseUrl: '', authToken: 'abcd').maskedToken,
+        '***',
+      );
+      expect(
+        const TursoEnvConfig(databaseUrl: '', authToken: 'abcdef').maskedToken,
+        'ab***',
+      );
+      expect(
+        const TursoEnvConfig(
+          databaseUrl: '',
+          authToken: 'abcd1234wxyz',
+        ).maskedToken,
+        'abcd12...wxyz',
+      );
+    });
+
+    test('mergeAppData 支持墓碑删除传递、非空账本识别及同日自动周期单去重', () {
+      final base = seedData();
+      final deletedTx = LedgerTransaction(
+        id: 'tx-del',
+        type: TxType.expense,
+        amount: 500,
+        categoryId: 'c-food',
+        accountId: 'a-cash',
+        note: '将被删除',
+        date: '2026-03-01',
+        createdAt: 100,
+        updatedAt: 100,
+      );
+      final autoLocal = LedgerTransaction(
+        id: 't-local-auto',
+        type: TxType.expense,
+        amount: 300000,
+        categoryId: 'c-home',
+        accountId: 'a-bank',
+        note: '房租',
+        date: '2026-03-01',
+        sourceRuleId: 'r-rent',
+        createdAt: 100,
+        updatedAt: 110,
+      );
+      final autoRemote = LedgerTransaction(
+        id: 't-remote-auto',
+        type: TxType.expense,
+        amount: 300000,
+        categoryId: 'c-home',
+        accountId: 'a-bank',
+        note: '房租',
+        date: '2026-03-01',
+        sourceRuleId: 'r-rent',
+        createdAt: 100,
+        updatedAt: 105,
+      );
+
+      final local = base.copyWith(
+        transactions: [autoLocal],
+        tombstones: const {'tx:tx-del': 200},
+        updatedAt: 300,
+      );
+      final remote = base.copyWith(
+        transactions: [deletedTx, autoRemote],
+        updatedAt: 250,
+      );
+
+      expect(isInitialEmptyLedger(local), isFalse);
+      final merged = mergeAppData(local, remote);
+      expect(merged.transactions.any((t) => t.id == 'tx-del'), isFalse);
+      expect(
+        merged.transactions.where((t) => t.sourceRuleId == 'r-rent'),
+        hasLength(1),
+      );
+      expect(merged.transactions.first.id, 't-local-auto');
+    });
+
+    test('smartMerge 在双端冲突时合并本地与云端新改动而非丢失本地编辑', () async {
+      final server = _FakeTursoServer(expectedToken: 'tok');
+      final remoteBase = seedData().copyWith(
+        transactions: [
+          LedgerTransaction(
+            id: 'tx-v1',
+            type: TxType.expense,
+            amount: 1000,
+            categoryId: 'c-food',
+            accountId: 'a-cash',
+            note: '公共基础',
+            date: '2026-03-01',
+            createdAt: 1,
+            updatedAt: 1,
+          ),
+        ],
+        updatedAt: 10,
+      );
+      server.schemaCreated = true;
+      server.row = TursoRemoteSnapshot(
+        rev: 1,
+        updatedAt: 10,
+        deviceId: 'dev-b',
+        payloadRaw: jsonEncode(remoteBase.toJson()),
+      );
+
+      final adapter = InMemoryStorageAdapter();
+      final store = AppStore(adapter: adapter);
+      final sync = TursoSyncService(
+        store: store,
+        adapter: adapter,
+        transport: server,
+      );
+      addTearDown(() {
+        sync.dispose();
+        store.dispose();
+      });
+
+      await sync.saveAndVerifyConfig(
+        databaseUrl: defaultTursoDatabaseUrl,
+        authToken: 'tok',
+        autoSync: false,
+      );
+      expect((await sync.syncNow()).kind, SyncOutcomeKind.pulled);
+
+      // 本地新增一笔（dirty=true）
+      store.addTransaction(
+        type: TxType.expense,
+        amount: 2500,
+        categoryId: 'c-food',
+        accountId: 'a-cash',
+        note: '本地新增',
+        date: '2026-03-02',
+      );
+      // 同时远端也推进到 rev=2
+      final remoteV2 = remoteBase.copyWith(
+        transactions: [
+          ...remoteBase.transactions,
+          LedgerTransaction(
+            id: 'tx-v2',
+            type: TxType.expense,
+            amount: 3500,
+            categoryId: 'c-food',
+            accountId: 'a-cash',
+            note: '远端新增',
+            date: '2026-03-03',
+            createdAt: 20,
+            updatedAt: 20,
+          ),
+        ],
+        updatedAt: 20,
+      );
+      server.row = TursoRemoteSnapshot(
+        rev: 2,
+        updatedAt: 20,
+        deviceId: 'dev-b',
+        payloadRaw: jsonEncode(remoteV2.toJson()),
+      );
+
+      final conflict = await sync.syncNow();
+      expect(conflict.kind, SyncOutcomeKind.conflict);
+
+      final mergedOutcome = await sync.syncNow(
+        conflictResolution: SyncConflictResolution.smartMerge,
+      );
+      expect(mergedOutcome.kind, SyncOutcomeKind.merged);
+      expect(server.row!.rev, 3);
+      final notes = store.data.transactions.map((t) => t.note).toSet();
+      expect(notes, containsAll(<String>['公共基础', '本地新增', '远端新增']));
+    });
+
+    test('clearConfig 会递增 epoch 并安全取消进行中的同步，不覆盖本地状态', () async {
+      final server = _FakeTursoServer(expectedToken: 'tok');
+      final remoteData = seedData().copyWith(
+        transactions: [
+          LedgerTransaction(
+            id: 'tx-remote',
+            type: TxType.expense,
+            amount: 9999,
+            categoryId: 'c-food',
+            accountId: 'a-cash',
+            note: '远端记录',
+            date: '2026-03-05',
+            createdAt: 100,
+            updatedAt: 100,
+          ),
+        ],
+        updatedAt: 100,
+      );
+      server.schemaCreated = true;
+      server.row = TursoRemoteSnapshot(
+        rev: 1,
+        updatedAt: 100,
+        deviceId: 'dev-other',
+        payloadRaw: jsonEncode(remoteData.toJson()),
+      );
+
+      final selectGate = Completer<void>();
+      final slowTransport = _PausedSelectTransport(server, selectGate);
+
+      final adapter = InMemoryStorageAdapter();
+      final store = AppStore(adapter: adapter);
+      final sync = TursoSyncService(
+        store: store,
+        adapter: adapter,
+        transport: slowTransport,
+      );
+      addTearDown(() {
+        sync.dispose();
+        store.dispose();
+      });
+
+      await sync.saveAndVerifyConfig(
+        databaseUrl: defaultTursoDatabaseUrl,
+        authToken: 'tok',
+        autoSync: false,
+      );
+
+      slowTransport.pauseNextSelect = true;
+      final inFlight = sync.syncNow();
+      await slowTransport.enteredSelect.future;
+
+      // 在网络响应回来之前清除同步配置
+      sync.clearConfig();
+      selectGate.complete();
+
+      final outcome = await inFlight;
+      expect(outcome.kind, SyncOutcomeKind.notConfigured);
+      expect(sync.config.isConfigured, isFalse);
+      expect(store.data.transactions, isEmpty);
+    });
+
+    test('有后台同步进行中时，带 conflictResolution 的 syncNow 会等待其完成再执行决议', () async {
+      final server = _FakeTursoServer(expectedToken: 'tok');
+      final remoteData = seedData().copyWith(
+        transactions: [
+          LedgerTransaction(
+            id: 'tx-remote',
+            type: TxType.expense,
+            amount: 5500,
+            categoryId: 'c-food',
+            accountId: 'a-cash',
+            note: '云端最终版',
+            date: '2026-03-06',
+            createdAt: 200,
+            updatedAt: 200,
+          ),
+        ],
+        updatedAt: 200,
+      );
+      server.schemaCreated = true;
+      server.row = TursoRemoteSnapshot(
+        rev: 1,
+        updatedAt: 200,
+        deviceId: 'dev-other',
+        payloadRaw: jsonEncode(remoteData.toJson()),
+      );
+
+      final gate = Completer<void>();
+      final slowTransport = _PausedSelectTransport(server, gate);
+      final adapter = InMemoryStorageAdapter();
+      final store = AppStore(adapter: adapter);
+      final sync = TursoSyncService(
+        store: store,
+        adapter: adapter,
+        transport: slowTransport,
+      );
+      addTearDown(() {
+        sync.dispose();
+        store.dispose();
+      });
+
+      await sync.saveAndVerifyConfig(
+        databaseUrl: defaultTursoDatabaseUrl,
+        authToken: 'tok',
+        autoSync: false,
+      );
+      store.addTransaction(
+        type: TxType.expense,
+        amount: 1200,
+        categoryId: 'c-food',
+        accountId: 'a-cash',
+        note: '本地冲突版',
+        date: '2026-03-06',
+      );
+
+      slowTransport.pauseNextSelect = true;
+      final firstRun = sync.syncNow();
+      await slowTransport.enteredSelect.future;
+
+      // 在第一次同步尚未返回期间发起带明确冲突策略的 syncNow
+      final secondRun = sync.syncNow(
+        conflictResolution: SyncConflictResolution.keepRemote,
+      );
+      gate.complete();
+
+      expect((await firstRun).kind, SyncOutcomeKind.conflict);
+      final resolved = await secondRun;
+      expect(resolved.kind, SyncOutcomeKind.pulled);
+      expect(store.data.transactions.single.note, '云端最终版');
+    });
   });
+}
+
+class _PausedSelectTransport implements TursoHttpTransport {
+  _PausedSelectTransport(this.inner, this.gate);
+
+  final TursoHttpTransport inner;
+  final Completer<void> gate;
+  final Completer<void> enteredSelect = Completer<void>();
+  bool pauseNextSelect = false;
+
+  @override
+  Future<TursoHttpResponse> postJson({
+    required Uri url,
+    required Map<String, String> headers,
+    required String body,
+    Duration timeout = const Duration(seconds: 12),
+  }) async {
+    if (pauseNextSelect && body.contains('SELECT rev, updated_at')) {
+      pauseNextSelect = false;
+      if (!enteredSelect.isCompleted) enteredSelect.complete();
+      await gate.future;
+    }
+    return inner.postJson(
+      url: url,
+      headers: headers,
+      body: body,
+      timeout: timeout,
+    );
+  }
 }

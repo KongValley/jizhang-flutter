@@ -104,7 +104,7 @@ abstract final class AppGradients {
   /// `.btn--primary`
   static const CssLinearGradient primary = CssLinearGradient(
     angle: 135,
-    colors: [Color(0xFF5B7BFF), Color(0xFF7C5CFF)],
+    colors: [Color(0xFF3E5CE6), Color(0xFF5D4AE2)],
   );
 
   /// `.fab`
@@ -200,16 +200,16 @@ class AppColors extends ThemeExtension<AppColors> {
     surface2: Color(0xFFF4F5F9),
     text: Color(0xFF14161C),
     text2: Color(0xFF5C6472),
-    text3: Color(0xFF98A0AD),
+    text3: Color(0xFF666E7C),
     line: Color(0xFFEDEFF4),
     lineStrong: Color(0xFFE1E4EB),
-    primary: Color(0xFF4C6FFF),
-    primary600: Color(0xFF3C5CF0),
+    primary: Color(0xFF3E5CE6),
+    primary600: Color(0xFF2F4AD4),
     primarySoft: Color(0xFFECEFFF),
-    income: Color(0xFF0EA371),
-    expense: Color(0xFFEF4B5F),
-    danger: Color(0xFFE5484D),
-    warn: Color(0xFFC27508),
+    income: Color(0xFF087B54),
+    expense: Color(0xFFCE2C43),
+    danger: Color(0xFFCF2E3A),
+    warn: Color(0xFF9A5A00),
     chartExpense: Color(0xFFF0798C),
     chartIncome: Color(0xFF35C79A),
     chartAsset: Color(0xFF5B7BFF),
@@ -223,7 +223,7 @@ class AppColors extends ThemeExtension<AppColors> {
     surface2: Color(0xFF1E222B),
     text: Color(0xFFF1F3F8),
     text2: Color(0xFFA3ABBA),
-    text3: Color(0xFF6C7585),
+    text3: Color(0xFF8690A2),
     line: Color(0xFF242935),
     lineStrong: Color(0xFF2E3442),
     primary: Color(0xFF7089FF),
@@ -416,20 +416,21 @@ class AppTheme {
 
   static ThemeData _build(AppColors colors) {
     final bool dark = colors.isDark;
+    final Color onAccent = dark ? colors.bg : Colors.white;
     final ColorScheme scheme = ColorScheme(
       brightness: dark ? Brightness.dark : Brightness.light,
       primary: colors.primary,
-      onPrimary: Colors.white,
+      onPrimary: onAccent,
       primaryContainer: colors.primarySoft,
       onPrimaryContainer: colors.primary,
       secondary: colors.primary,
-      onSecondary: Colors.white,
+      onSecondary: onAccent,
       secondaryContainer: colors.primarySoft,
       onSecondaryContainer: colors.primary,
       tertiary: const Color(0xFF8B5CF6),
       onTertiary: Colors.white,
       error: colors.danger,
-      onError: Colors.white,
+      onError: onAccent,
       errorContainer: Color.lerp(colors.surface, colors.danger, 0.14),
       onErrorContainer: colors.danger,
       surface: colors.surface,
@@ -501,6 +502,7 @@ class AppTheme {
         decoration: BoxDecoration(
           color: const Color(0xF2161A22),
           borderRadius: BorderRadius.circular(8),
+          border: dark ? Border.all(color: colors.lineStrong) : null,
         ),
         textStyle: const TextStyle(
           color: Colors.white,
@@ -539,10 +541,10 @@ class AppTheme {
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: colors.primary,
-          foregroundColor: Colors.white,
+          foregroundColor: onAccent,
           disabledBackgroundColor: colors.surface2,
           disabledForegroundColor: colors.text3,
-          overlayColor: Colors.white.withValues(alpha: 0.12),
+          overlayColor: onAccent.withValues(alpha: 0.12),
           surfaceTintColor: Colors.transparent,
           elevation: 0,
           shadowColor: Colors.transparent,

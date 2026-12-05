@@ -69,18 +69,69 @@ class SettingsPage extends StatefulWidget {
   State<SettingsPage> createState() => _SettingsPageState();
 }
 
+class _SettingsSnapshot {
+  const _SettingsSnapshot({
+    required this.data,
+    required this.today,
+    required this.badges,
+    required this.streak,
+    required this.unlockedCount,
+    required this.sizeKb,
+    required this.worth,
+    required this.balances,
+    required this.counts,
+  });
+
+  final AppData data;
+  final String today;
+  final List<LedgerBadge> badges;
+  final StreakInfo streak;
+  final int unlockedCount;
+  final int sizeKb;
+  final NetWorthSnapshot worth;
+  final Map<String, int> balances;
+  final Map<String, int> counts;
+}
+
 class _SettingsPageState extends State<SettingsPage> {
-  // 只为展示存储占用，没必要每次渲染都序列化整个账本
-  int _sizeStamp = -1;
-  int _sizeKb = 1;
+  _SettingsSnapshot? _snapshot;
   bool _ioBusy = false;
 
-  int _dataSizeKb(AppData data) {
-    if (_sizeStamp != data.updatedAt) {
-      _sizeStamp = data.updatedAt;
-      _sizeKb = math.max(1, (jsonEncode(data.toJson()).length / 1024).round());
+  _SettingsSnapshot _resolveSnapshot(AppData data, String today) {
+    final prev = _snapshot;
+    if (prev != null && identical(prev.data, data) && prev.today == today) {
+      return prev;
     }
-    return _sizeKb;
+    final badges = buildBadges(data);
+    final streak = recordStreak(data.transactions);
+    final unlockedCount = badges.where((b) => b.unlocked).length;
+    final sizeKb = math.max(
+      1,
+      (jsonEncode(data.toJson()).length / 1024).round(),
+    );
+    final worth = netWorthAt(data, today);
+    final balances = balanceMap(data.transactions, data.accounts);
+    final counts = <String, int>{};
+    for (final t in data.transactions) {
+      counts[t.accountId] = (counts[t.accountId] ?? 0) + 1;
+      final to = t.toAccountId;
+      if (to != null && to.isNotEmpty) {
+        counts[to] = (counts[to] ?? 0) + 1;
+      }
+    }
+    final next = _SettingsSnapshot(
+      data: data,
+      today: today,
+      badges: badges,
+      streak: streak,
+      unlockedCount: unlockedCount,
+      sizeKb: sizeKb,
+      worth: worth,
+      balances: balances,
+      counts: counts,
+    );
+    _snapshot = next;
+    return next;
   }
 
   /* ---------------- 数据导出 / 恢复 ---------------- */
@@ -247,21 +298,15 @@ class _SettingsPageState extends State<SettingsPage> {
     final syncService = SyncScope.maybeOf(context);
     final data = store.data;
 
-    final badges = buildBadges(data);
-    final streak = recordStreak(data.transactions);
-    final unlockedCount = badges.where((b) => b.unlocked).length;
-    final sizeKb = _dataSizeKb(data);
-    final worth = netWorthAt(data, todayKey());
-    // 一次遍历同时得到每个账户的余额与账单数，供账户列表复用
-    final balances = balanceMap(data.transactions, data.accounts);
-    final counts = <String, int>{};
-    for (final t in data.transactions) {
-      counts[t.accountId] = (counts[t.accountId] ?? 0) + 1;
-      final to = t.toAccountId;
-      if (to != null && to.isNotEmpty) {
-        counts[to] = (counts[to] ?? 0) + 1;
-      }
-    }
+    final today = todayKey();
+    final snap = _resolveSnapshot(data, today);
+    final badges = snap.badges;
+    final streak = snap.streak;
+    final unlockedCount = snap.unlockedCount;
+    final sizeKb = snap.sizeKb;
+    final worth = snap.worth;
+    final balances = snap.balances;
+    final counts = snap.counts;
 
     final accounts = data.accounts;
     Account? firstActive;
@@ -290,8 +335,8 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
       children: <Widget>[
         // 顶部栏
-        SizedBox(
-          height: 50,
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 50),
           child: Row(
             children: <Widget>[
               Expanded(
@@ -352,16 +397,20 @@ class _SettingsPageState extends State<SettingsPage> {
             children: <Widget>[
               Text('净资产', style: _ts(colors, size: 12, color: colors.text3)),
               const SizedBox(height: 2),
-              Text(
-                signedYuan(worth.net),
-                maxLines: 1,
-                style: _ts(
-                  colors,
-                  size: 32,
-                  weight: FontWeight.w700,
-                  letterSpacing: -0.96,
-                  tabular: true,
-                  color: worth.net < 0 ? colors.danger : null,
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  signedYuan(worth.net),
+                  maxLines: 1,
+                  style: _ts(
+                    colors,
+                    size: 32,
+                    weight: FontWeight.w700,
+                    letterSpacing: -0.96,
+                    tabular: true,
+                    color: worth.net < 0 ? colors.danger : null,
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
@@ -997,25 +1046,23 @@ class _Row extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Row(
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: <Widget>[
-                    Flexible(
-                      child: Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: _ts(
-                          colors,
-                          size: 14,
-                          weight: FontWeight.w500,
-                          color: danger ? colors.danger : null,
-                        ),
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: _ts(
+                        colors,
+                        size: 14,
+                        weight: FontWeight.w500,
+                        color: danger ? colors.danger : null,
                       ),
                     ),
-                    for (final tag in tags) ...<Widget>[
-                      const SizedBox(width: 6),
-                      tag,
-                    ],
+                    ...tags,
                   ],
                 ),
                 if (sub != null) ...<Widget>[
@@ -1093,126 +1140,6 @@ class _SheetLinks extends StatelessWidget {
   }
 }
 
-/// `.field`
-class _Field extends StatelessWidget {
-  const _Field({required this.label, required this.child, this.hint});
-
-  final String label;
-  final Widget child;
-  final String? hint;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.colors;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Text(
-            label,
-            style: _ts(
-              colors,
-              size: 12,
-              weight: FontWeight.w600,
-              color: colors.text3,
-            ),
-          ),
-          const SizedBox(height: 8),
-          child,
-          if (hint != null) ...<Widget>[
-            const SizedBox(height: 8),
-            Text(
-              hint!,
-              style: _ts(colors, size: 11.5, color: colors.text3, height: 1.55),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-/// 弹层内容外层的键盘避让：键盘弹起时整体上移。
-///
-/// [child] 是可滚动的表单主体；[footer]（主按钮等）固定在弹层底部、不随内容滚动，
-/// 键盘弹起时仍然可见。两者之间画一条分隔线。
-Widget _sheetBody({
-  required BuildContext context,
-  required Widget child,
-  Widget? footer,
-}) {
-  final bool pinned = footer != null;
-  return AnimatedPadding(
-    padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-    duration: const Duration(milliseconds: 200),
-    curve: Curves.easeOut,
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        Flexible(
-          child: SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(18, 2, 18, pinned ? 10 : 22),
-            child: child,
-          ),
-        ),
-        if (footer != null)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
-            decoration: BoxDecoration(
-              color: context.colors.surface,
-              border: Border(top: BorderSide(color: context.colors.line)),
-            ),
-            child: footer,
-          ),
-      ],
-    ),
-  );
-}
-
-final RegExp _decimalValid = RegExp(r'^\d{0,10}(?:\.\d{0,2})?$');
-
-/// 只放行「纯数字 + 至多一个小数点 + 两位小数」的输入
-class _DecimalFormatter extends TextInputFormatter {
-  const _DecimalFormatter();
-
-  @override
-  TextEditingValue formatEditUpdate(
-    TextEditingValue oldValue,
-    TextEditingValue newValue,
-  ) {
-    if (_decimalValid.hasMatch(newValue.text)) return newValue;
-    return oldValue;
-  }
-}
-
-/// 还款日：只允许 1 到 31 之间的整数
-class _DueDayFormatter extends TextInputFormatter {
-  const _DueDayFormatter();
-
-  @override
-  TextEditingValue formatEditUpdate(
-    TextEditingValue oldValue,
-    TextEditingValue newValue,
-  ) {
-    if (newValue.text.isEmpty) return newValue;
-    final digits = newValue.text.replaceAll(RegExp(r'[^\d]'), '');
-    if (digits.isEmpty) {
-      return const TextEditingValue(
-        text: '',
-        selection: TextSelection.collapsed(offset: 0),
-      );
-    }
-    final n = int.tryParse(digits);
-    if (n == null || n < 1 || n > 31) return oldValue;
-    return TextEditingValue(
-      text: digits,
-      selection: TextSelection.collapsed(offset: digits.length),
-    );
-  }
-}
-
 /* ------------------------------------------------------------------ */
 /* 账户编辑弹层                                                         */
 /* ------------------------------------------------------------------ */
@@ -1232,6 +1159,7 @@ class _AccountEditorState extends State<_AccountEditor> {
   final TextEditingController _dueDayCtrl = TextEditingController();
   late AccountKind _kind;
   late AccountNature _nature;
+  late bool _natureTouched;
 
   @override
   void initState() {
@@ -1239,6 +1167,7 @@ class _AccountEditorState extends State<_AccountEditor> {
     final account = widget.account;
     _kind = account?.kind ?? AccountKind.cash;
     _nature = account != null ? accountNature(account) : AccountNature.asset;
+    _natureTouched = account != null;
     _nameCtrl.text = account?.name ?? '';
     if (account != null) {
       _initialCtrl.text = centsToInput(account.initialBalance.abs());
@@ -1408,12 +1337,12 @@ class _AccountEditorState extends State<_AccountEditor> {
     final isLiability = _nature == AccountNature.liability;
     final dueDay = _dueDayCtrl.text.trim();
 
-    return _sheetBody(
+    return appSheetBody(
       context: context,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          _Field(
+          AppFormField(
             label: '账户名称',
             child: Semantics(
               label: '账户名称',
@@ -1422,11 +1351,14 @@ class _AccountEditorState extends State<_AccountEditor> {
                 maxLength: 12,
                 textInputAction: TextInputAction.next,
                 style: _ts(colors, size: 15),
-                decoration: InputDecoration(hintText: kindMeta.label),
+                decoration: InputDecoration(
+                  hintText: kindMeta.label,
+                  counterText: '',
+                ),
               ),
             ),
           ),
-          _Field(
+          AppFormField(
             label: '类型',
             child: Wrap(
               spacing: 8,
@@ -1439,15 +1371,17 @@ class _AccountEditorState extends State<_AccountEditor> {
                     active: _kind == k.value,
                     onTap: () => setState(() {
                       _kind = k.value;
-                      _nature = k.value == AccountKind.credit
-                          ? AccountNature.liability
-                          : AccountNature.asset;
+                      if (!_natureTouched) {
+                        _nature = k.value == AccountKind.credit
+                            ? AccountNature.liability
+                            : AccountNature.asset;
+                      }
                     }),
                   ),
               ],
             ),
           ),
-          _Field(
+          AppFormField(
             label: '账户性质',
             hint: '信用卡、房贷、借款等计为负债，余额会从净资产中扣除',
             child: Wrap(
@@ -1457,18 +1391,23 @@ class _AccountEditorState extends State<_AccountEditor> {
                 AppChip(
                   label: '资产',
                   active: _nature == AccountNature.asset,
-                  onTap: () => setState(() => _nature = AccountNature.asset),
+                  onTap: () => setState(() {
+                    _natureTouched = true;
+                    _nature = AccountNature.asset;
+                  }),
                 ),
                 AppChip(
                   label: '负债',
                   active: isLiability,
-                  onTap: () =>
-                      setState(() => _nature = AccountNature.liability),
+                  onTap: () => setState(() {
+                    _natureTouched = true;
+                    _nature = AccountNature.liability;
+                  }),
                 ),
               ],
             ),
           ),
-          _Field(
+          AppFormField(
             label: isLiability ? '期初欠款' : '期初余额',
             hint: isLiability ? '填入当前欠款金额，例如信用卡未还 ¥1,200 就填 1200' : null,
             child: _AmountInline(
@@ -1477,7 +1416,7 @@ class _AccountEditorState extends State<_AccountEditor> {
             ),
           ),
           if (isLiability)
-            _Field(
+            AppFormField(
               label: '每月还款日（可选）',
               hint: '设置后会在「统计 → 还款」的还款日历中标出还款日期',
               child: Column(
@@ -1575,7 +1514,7 @@ class _AmountInline extends StatelessWidget {
                 ),
                 inputFormatters: <TextInputFormatter>[
                   FilteringTextInputFormatter.allow(RegExp(r'[\d.]')),
-                  const _DecimalFormatter(),
+                  const DecimalTextFormatter(maxIntegerDigits: 10),
                 ],
                 style: _ts(colors, size: 16, tabular: true),
                 decoration: InputDecoration(
@@ -1633,7 +1572,7 @@ class _DueDayInput extends StatelessWidget {
                 keyboardType: TextInputType.number,
                 inputFormatters: <TextInputFormatter>[
                   FilteringTextInputFormatter.digitsOnly,
-                  const _DueDayFormatter(),
+                  const DueDayTextFormatter(),
                 ],
                 maxLength: 2,
                 textAlign: TextAlign.center,
@@ -1727,7 +1666,7 @@ class _CategoryManagerState extends State<_CategoryManager> {
           return r != 0 ? r : a.$1.compareTo(b.$1);
         });
 
-    return _sheetBody(
+    return appSheetBody(
       context: context,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1944,18 +1883,20 @@ class _CategoryEditorState extends State<_CategoryEditor> {
   /// 由对话框底部的「保存」按钮调用
   void save() {
     final store = StoreScope.of(context);
-    if (store.corrupted) {
-      showAppToast(context, '数据文件损坏，当前为只读保护模式', tone: ToastTone.warn);
-      return;
-    }
+    if (!guardWritableStore(context, store)) return;
     final name = _nameCtrl.text.trim();
     if (name.isEmpty) {
       showAppToast(context, '请填写分类名称');
       return;
     }
-    final category = widget.category;
-    if (category != null) {
-      store.updateCategory(category.id, name: name, icon: _icon);
+    if (widget.category != null) {
+      final live = _findLiveCategory(store);
+      if (live == null) {
+        showAppToast(context, '该分类已不存在', tone: ToastTone.warn);
+        Navigator.of(context).pop();
+        return;
+      }
+      store.updateCategory(live.id, name: name, icon: _icon);
       showAppToast(context, '分类已更新');
     } else {
       store.addCategory(
@@ -1969,22 +1910,23 @@ class _CategoryEditorState extends State<_CategoryEditor> {
     Navigator.of(context).pop();
   }
 
-  LedgerCategory? _liveCategory(AppStore store) {
+  LedgerCategory? _findLiveCategory(AppStore store) {
     final initial = widget.category;
     if (initial == null) return null;
     for (final c in store.data.categories) {
       if (c.id == initial.id) return c;
     }
-    return initial;
+    return null;
   }
 
   Future<void> _archive(AppStore store) async {
-    if (store.corrupted) {
-      showAppToast(context, '数据文件损坏，当前为只读保护模式', tone: ToastTone.warn);
+    if (!guardWritableStore(context, store)) return;
+    final category = _findLiveCategory(store);
+    if (category == null) {
+      showAppToast(context, '该分类已不存在', tone: ToastTone.warn);
+      Navigator.of(context).pop();
       return;
     }
-    final category = _liveCategory(store);
-    if (category == null) return;
     if (category.archived) {
       store.updateCategory(category.id, archived: false);
       showAppToast(context, '已恢复分类');
@@ -2005,12 +1947,13 @@ class _CategoryEditorState extends State<_CategoryEditor> {
   }
 
   Future<void> _delete(AppStore store) async {
-    if (store.corrupted) {
-      showAppToast(context, '数据文件损坏，当前为只读保护模式', tone: ToastTone.warn);
+    if (!guardWritableStore(context, store)) return;
+    final category = _findLiveCategory(store);
+    if (category == null) {
+      showAppToast(context, '该分类已不存在', tone: ToastTone.warn);
+      Navigator.of(context).pop();
       return;
     }
-    final category = _liveCategory(store);
-    if (category == null) return;
     if (!category.archived) {
       var remaining = 0;
       for (final c in store.data.categories) {
@@ -2068,7 +2011,7 @@ class _CategoryEditorState extends State<_CategoryEditor> {
   Widget build(BuildContext context) {
     final colors = context.colors;
     final store = StoreScope.of(context);
-    final category = _liveCategory(store);
+    final category = _findLiveCategory(store);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -2090,7 +2033,7 @@ class _CategoryEditorState extends State<_CategoryEditor> {
           ],
         ),
         const SizedBox(height: 14),
-        _Field(
+        AppFormField(
           label: '分类名称',
           child: Semantics(
             label: '分类名称',
@@ -2099,7 +2042,10 @@ class _CategoryEditorState extends State<_CategoryEditor> {
               maxLength: 8,
               textInputAction: TextInputAction.done,
               style: _ts(colors, size: 15),
-              decoration: const InputDecoration(hintText: '例如：早餐'),
+              decoration: const InputDecoration(
+                hintText: '例如：早餐',
+                counterText: '',
+              ),
             ),
           ),
         ),
@@ -2147,6 +2093,7 @@ class _IconOption extends StatelessWidget {
       button: true,
       selected: selected,
       label: semanticLabel,
+      onTap: onTap,
       excludeSemantics: true,
       child: Material(
         color: selected ? colors.primarySoft : colors.surface,

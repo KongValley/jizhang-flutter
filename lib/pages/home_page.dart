@@ -62,16 +62,107 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
+class _HomeSnapshot {
+  const _HomeSnapshot({
+    required this.data,
+    required this.month,
+    required this.today,
+    required this.catMap,
+    required this.accMap,
+    required this.balances,
+    required this.monthTx,
+    required this.summary,
+    required this.quickItems,
+    required this.todaySummary,
+    required this.allowance,
+    required this.overStreak,
+    required this.record,
+    required this.upcoming,
+  });
+
+  final AppData data;
+  final String month;
+  final String today;
+  final Map<String, LedgerCategory> catMap;
+  final Map<String, Account> accMap;
+  final Map<String, int> balances;
+  final List<LedgerTransaction> monthTx;
+  final Summary summary;
+  final List<_QuickChipItem> quickItems;
+  final Summary todaySummary;
+  final DailyAllowance? allowance;
+  final OverspendSignal? overStreak;
+  final StreakInfo record;
+  final List<RepaymentItem> upcoming;
+}
+
 class _HomePageState extends State<HomePage> {
   bool _searchOpen = false;
   final TextEditingController _searchCtrl = TextEditingController();
   String _search = '';
   String _accountFilter = 'all';
+  _HomeSnapshot? _snapshot;
 
   @override
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  static String _templateKey(QuickTemplate t) =>
+      '${t.type.name}|${t.categoryId}|${t.note.trim()}|${t.amount}';
+
+  _HomeSnapshot _resolveSnapshot(AppData data, String month, String today) {
+    final prev = _snapshot;
+    if (prev != null &&
+        identical(prev.data, data) &&
+        prev.month == month &&
+        prev.today == today) {
+      return prev;
+    }
+    final catMap = {for (final c in data.categories) c.id: c};
+    final accMap = {for (final a in data.accounts) a.id: a};
+    final balances = balanceMap(data.transactions, data.accounts);
+    final monthTx = txInMonth(data.transactions, month);
+    final summary = summarize(monthTx);
+    final savedKeys = {for (final t in data.templates) _templateKey(t)};
+    final quickItems = <_QuickChipItem>[
+      for (final t in data.templates) _QuickChipItem(template: t, suggest: false),
+      for (final s in suggestTemplates(data.transactions))
+        if (!savedKeys.contains(_templateKey(s)))
+          _QuickChipItem(template: s, suggest: true),
+    ];
+    final todaySummary = summarize(
+      data.transactions.where((t) => t.date == today).toList(),
+    );
+    final budget = findBudget(data.budgets, month, 'all');
+    final isThisMonth = month == currentMonth();
+    final allowance = isThisMonth && budget != null
+        ? dailyAllowance(data.transactions, month, budget.amount)
+        : null;
+    final overStreak = data.settings.overspendAlert && allowance != null
+        ? overspendStreak(data.transactions, allowance.todayAllow)
+        : null;
+    final record = recordStreak(data.transactions);
+    final upcoming = upcomingRepayments(data, withinDays: 7, today: today);
+    final next = _HomeSnapshot(
+      data: data,
+      month: month,
+      today: today,
+      catMap: catMap,
+      accMap: accMap,
+      balances: balances,
+      monthTx: monthTx,
+      summary: summary,
+      quickItems: quickItems,
+      todaySummary: todaySummary,
+      allowance: allowance,
+      overStreak: overStreak,
+      record: record,
+      upcoming: upcoming,
+    );
+    _snapshot = next;
+    return next;
   }
 
   void _handleQuickTap(
@@ -80,14 +171,7 @@ class _HomePageState extends State<HomePage> {
     _QuickChipItem item,
     List<Account> activeAccounts,
   ) {
-    if (store.corrupted) {
-      showAppToast(
-        context,
-        '当前处于只读保护模式，请先恢复备份或重置数据',
-        tone: ToastTone.warn,
-      );
-      return;
-    }
+    if (!guardWritableStore(context, store)) return;
     final tpl = item.template;
     // 新记账只能使用同类型且未归档的分类
     final activeCats = store.activeCategories(tpl.type);
@@ -125,8 +209,9 @@ class _HomePageState extends State<HomePage> {
     if (item.suggest) {
       final exists = store.data.templates.any(
         (t) =>
+            t.type == tpl.type &&
             t.categoryId == categoryId &&
-            t.note == tpl.note &&
+            t.note.trim() == tpl.note.trim() &&
             t.amount == tpl.amount,
       );
       if (!exists) {
@@ -170,17 +255,31 @@ class _HomePageState extends State<HomePage> {
     final isThisMonth = widget.month == nowMonth;
 
     final activeAccounts = store.activeAccounts;
-    final catMap = {for (final c in data.categories) c.id: c};
-    final accMap = {for (final a in data.accounts) a.id: a};
-    final balances = balanceMap(data.transactions, data.accounts);
+    final snap = _resolveSnapshot(data, widget.month, today);
+    final catMap = snap.catMap;
+    final accMap = snap.accMap;
+    final balances = snap.balances;
+    final monthTx = snap.monthTx;
+    final summary = snap.summary;
+    final quickItems = snap.quickItems;
+    final todaySummary = snap.todaySummary;
+    final allowance = snap.allowance;
+    final overStreak = snap.overStreak;
+    final record = snap.record;
+    final upcoming = snap.upcoming;
 
-    final monthTx = txInMonth(data.transactions, widget.month);
-    final summary = summarize(monthTx);
+    final effectiveAccountFilter =
+        _accountFilter == 'all' ||
+            activeAccounts.any((a) => a.id == _accountFilter)
+        ? _accountFilter
+        : 'all';
 
     final q = _search.trim().toLowerCase();
     final filtered = sortTx(
       monthTx.where((t) {
-        if (_accountFilter != 'all' && t.accountId != _accountFilter) {
+        if (effectiveAccountFilter != 'all' &&
+            t.accountId != effectiveAccountFilter &&
+            t.toAccountId != effectiveAccountFilter) {
           return false;
         }
         if (q.isEmpty) return true;
@@ -215,46 +314,23 @@ class _HomePageState extends State<HomePage> {
       progress.elapsed > 0 ? progress.elapsed : daysInMonth(widget.month),
     );
 
-    // 快捷记账条
-    final savedKeys = {
-      for (final t in data.templates)
-        '${t.categoryId}|${t.note.trim()}|${t.amount}',
-    };
-    final quickItems = <_QuickChipItem>[
-      for (final t in data.templates) _QuickChipItem(template: t, suggest: false),
-      for (final s in suggestTemplates(data.transactions))
-        if (!savedKeys.contains('${s.categoryId}|${s.note.trim()}|${s.amount}'))
-          _QuickChipItem(template: s, suggest: true),
-    ];
-
-    final todaySummary = summarize(
-      data.transactions.where((t) => t.date == today).toList(),
-    );
-    final allowance = isThisMonth && budget != null
-        ? dailyAllowance(data.transactions, widget.month, budget.amount)
-        : null;
     final showAllowance =
         isThisMonth && data.settings.budgetReminder && allowance != null;
-    final overStreak = data.settings.overspendAlert && allowance != null
-        ? overspendStreak(data.transactions, allowance.todayAllow)
-        : null;
     final overToday =
         allowance != null && allowance.todaySpent > allowance.todayAllow;
-    final record = recordStreak(data.transactions);
-    final upcoming = upcomingRepayments(data, withinDays: 7, today: today);
     final greeting = greetingFor();
 
-    return ListView(
-      padding: EdgeInsets.fromLTRB(
-        16,
-        8,
-        16,
-        108 + MediaQuery.paddingOf(context).bottom,
-      ),
-      children: [
-        // 顶部栏
-        SizedBox(
-          height: 50,
+    final double bottomPad = 108 + MediaQuery.paddingOf(context).bottom;
+
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          sliver: SliverList.list(
+            children: [
+              // 顶部栏
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 50),
           child: Row(
             children: [
               const BrandMark(size: 28),
@@ -791,7 +867,7 @@ class _HomePageState extends State<HomePage> {
                 AppChip(
                   label: '全部账户',
                   small: true,
-                  active: _accountFilter == 'all',
+                  active: effectiveAccountFilter == 'all',
                   onTap: () => setState(() => _accountFilter = 'all'),
                 ),
                 for (final a in activeAccounts) ...[
@@ -800,12 +876,12 @@ class _HomePageState extends State<HomePage> {
                     label: a.name,
                     icon: accountIcon(a.kind),
                     small: true,
-                    active: _accountFilter == a.id,
+                    active: effectiveAccountFilter == a.id,
                     trailing: Text(
                       formatMoney(balances[a.id] ?? 0, decimals: 0),
                     ),
                     onTap: () => setState(
-                      () => _accountFilter = _accountFilter == a.id
+                      () => _accountFilter = effectiveAccountFilter == a.id
                           ? 'all'
                           : a.id,
                     ),
@@ -817,51 +893,67 @@ class _HomePageState extends State<HomePage> {
         ],
 
         const SizedBox(height: 14),
+            ],
+          ),
+        ),
 
         // 按日期分组流水
         if (groups.isEmpty)
-          EmptyState(
-            icon: _search.isNotEmpty || _accountFilter != 'all'
-                ? 'search'
-                : 'receipt',
-            title: _search.isNotEmpty || _accountFilter != 'all'
-                ? '没有找到匹配的记录'
-                : '这个月还没有账单',
-            hint: _search.isNotEmpty || _accountFilter != 'all'
-                ? '换个关键词或账户试试'
-                : '记下第一笔，给这个月留个开头',
-            action: _search.isNotEmpty || _accountFilter != 'all'
-                ? '清除筛选'
-                : '记第一笔',
-            onAction: () {
-              if (_search.isNotEmpty || _accountFilter != 'all') {
-                _searchCtrl.clear();
-                setState(() {
-                  _search = '';
-                  _accountFilter = 'all';
-                });
-              } else {
-                widget.onAdd();
-              }
-            },
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, bottomPad),
+            sliver: SliverToBoxAdapter(
+              child: EmptyState(
+                icon: _search.isNotEmpty || effectiveAccountFilter != 'all'
+                    ? 'search'
+                    : 'receipt',
+                title: _search.isNotEmpty || effectiveAccountFilter != 'all'
+                    ? '没有找到匹配的记录'
+                    : '这个月还没有账单',
+                hint: _search.isNotEmpty || effectiveAccountFilter != 'all'
+                    ? '换个关键词或账户试试'
+                    : '记下第一笔，给这个月留个开头',
+                action: _search.isNotEmpty || effectiveAccountFilter != 'all'
+                    ? '清除筛选'
+                    : '记第一笔',
+                onAction: () {
+                  if (_search.isNotEmpty || effectiveAccountFilter != 'all') {
+                    _searchCtrl.clear();
+                    setState(() {
+                      _search = '';
+                      _accountFilter = 'all';
+                    });
+                  } else {
+                    widget.onAdd();
+                  }
+                },
+              ),
+            ),
           )
         else ...[
-          for (var gi = 0; gi < groups.length; gi++) ...[
-            if (gi > 0) const SizedBox(height: 14),
-            _DayGroupSection(
-              date: groups[gi].date,
-              items: groups[gi].items,
-              summary: groups[gi].summary,
-              catMap: catMap,
-              accMap: accMap,
-              onEdit: widget.onEdit,
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            sliver: SliverList.separated(
+              itemCount: groups.length,
+              separatorBuilder: (context, index) => const SizedBox(height: 14),
+              itemBuilder: (context, gi) => _DayGroupSection(
+                date: groups[gi].date,
+                items: groups[gi].items,
+                summary: groups[gi].summary,
+                catMap: catMap,
+                accMap: accMap,
+                onEdit: widget.onEdit,
+              ),
             ),
-          ],
-          const SizedBox(height: 18),
-          Center(
-            child: Text(
-              '— 共 ${filtered.length} 笔 —',
-              style: TextStyle(color: colors.text3, fontSize: 11.5),
+          ),
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(16, 18, 16, bottomPad),
+            sliver: SliverToBoxAdapter(
+              child: Center(
+                child: Text(
+                  '— 共 ${filtered.length} 笔 —',
+                  style: TextStyle(color: colors.text3, fontSize: 11.5),
+                ),
+              ),
             ),
           ),
         ],

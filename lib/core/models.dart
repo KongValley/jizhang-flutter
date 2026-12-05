@@ -200,6 +200,7 @@ class LedgerCategory {
     required this.color,
     required this.type,
     this.archived = false,
+    this.updatedAt = 0,
   });
 
   final String id;
@@ -208,6 +209,7 @@ class LedgerCategory {
   final String color;
   final MoneyType type;
   final bool archived;
+  final int updatedAt;
 
   LedgerCategory copyWith({
     String? id,
@@ -216,6 +218,7 @@ class LedgerCategory {
     String? color,
     MoneyType? type,
     bool? archived,
+    int? updatedAt,
   }) {
     return LedgerCategory(
       id: id ?? this.id,
@@ -224,6 +227,7 @@ class LedgerCategory {
       color: color ?? this.color,
       type: type ?? this.type,
       archived: archived ?? this.archived,
+      updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 
@@ -236,6 +240,7 @@ class LedgerCategory {
       'type': type.value,
     };
     if (archived) map['archived'] = true;
+    if (updatedAt > 0) map['updatedAt'] = updatedAt;
     return map;
   }
 }
@@ -249,6 +254,7 @@ class Account {
     required this.initialBalance,
     this.dueDay,
     this.archived = false,
+    this.updatedAt = 0,
   });
 
   final String id;
@@ -262,6 +268,7 @@ class Account {
   /// 每月还款日（1-31），仅负债账户使用
   final int? dueDay;
   final bool archived;
+  final int updatedAt;
 
   Account copyWith({
     String? id,
@@ -271,6 +278,7 @@ class Account {
     int? initialBalance,
     Object? dueDay = _unset,
     bool? archived,
+    int? updatedAt,
   }) {
     return Account(
       id: id ?? this.id,
@@ -280,6 +288,7 @@ class Account {
       initialBalance: initialBalance ?? this.initialBalance,
       dueDay: identical(dueDay, _unset) ? this.dueDay : dueDay as int?,
       archived: archived ?? this.archived,
+      updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 
@@ -293,6 +302,7 @@ class Account {
     };
     if (dueDay != null) map['dueDay'] = dueDay;
     if (archived) map['archived'] = true;
+    if (updatedAt > 0) map['updatedAt'] = updatedAt;
     return map;
   }
 }
@@ -303,6 +313,7 @@ class Budget {
     required this.month,
     required this.categoryId,
     required this.amount,
+    this.updatedAt = 0,
   });
 
   final String id;
@@ -315,27 +326,34 @@ class Budget {
 
   /// 金额（整数分）
   final int amount;
+  final int updatedAt;
 
   Budget copyWith({
     String? id,
     String? month,
     String? categoryId,
     int? amount,
+    int? updatedAt,
   }) {
     return Budget(
       id: id ?? this.id,
       month: month ?? this.month,
       categoryId: categoryId ?? this.categoryId,
       amount: amount ?? this.amount,
+      updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 
-  Map<String, dynamic> toJson() => {
-    'id': id,
-    'month': month,
-    'categoryId': categoryId,
-    'amount': amount,
-  };
+  Map<String, dynamic> toJson() {
+    final map = <String, dynamic>{
+      'id': id,
+      'month': month,
+      'categoryId': categoryId,
+      'amount': amount,
+    };
+    if (updatedAt > 0) map['updatedAt'] = updatedAt;
+    return map;
+  }
 }
 
 class RecurringRule {
@@ -355,6 +373,7 @@ class RecurringRule {
     required this.auto,
     required this.enabled,
     required this.createdAt,
+    this.updatedAt = 0,
   });
 
   final String id;
@@ -380,6 +399,7 @@ class RecurringRule {
   final bool auto;
   final bool enabled;
   final int createdAt;
+  final int updatedAt;
 
   RecurringRule copyWith({
     String? id,
@@ -397,6 +417,7 @@ class RecurringRule {
     bool? auto,
     bool? enabled,
     int? createdAt,
+    int? updatedAt,
   }) {
     return RecurringRule(
       id: id ?? this.id,
@@ -416,6 +437,7 @@ class RecurringRule {
       auto: auto ?? this.auto,
       enabled: enabled ?? this.enabled,
       createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 
@@ -437,6 +459,7 @@ class RecurringRule {
     };
     if (anchorDay != null) map['anchorDay'] = anchorDay;
     if (endDate != null && endDate!.isNotEmpty) map['endDate'] = endDate;
+    if (updatedAt > 0) map['updatedAt'] = updatedAt;
     return map;
   }
 }
@@ -472,6 +495,7 @@ class QuickTemplate {
     required this.accountId,
     required this.note,
     required this.createdAt,
+    this.updatedAt = 0,
   });
 
   final String id;
@@ -484,6 +508,7 @@ class QuickTemplate {
   final String accountId;
   final String note;
   final int createdAt;
+  final int updatedAt;
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -494,6 +519,7 @@ class QuickTemplate {
     'accountId': accountId,
     'note': note,
     'createdAt': createdAt,
+    if (updatedAt > 0) 'updatedAt': updatedAt,
   };
 }
 
@@ -506,6 +532,7 @@ class DebtPlan {
     required this.apr,
     this.targetDate,
     required this.createdAt,
+    this.updatedAt = 0,
   });
 
   final String id;
@@ -523,6 +550,7 @@ class DebtPlan {
   /// 目标还清月份 YYYY-MM
   final String? targetDate;
   final int createdAt;
+  final int updatedAt;
 
   Map<String, dynamic> toJson() {
     final map = <String, dynamic>{
@@ -536,6 +564,7 @@ class DebtPlan {
     if (targetDate != null && targetDate!.isNotEmpty) {
       map['targetDate'] = targetDate;
     }
+    if (updatedAt > 0) map['updatedAt'] = updatedAt;
     return map;
   }
 }
@@ -588,6 +617,7 @@ class AppData {
     required this.debts,
     required this.settings,
     required this.updatedAt,
+    this.tombstones = const {},
   });
 
   final int version;
@@ -602,6 +632,9 @@ class AppData {
   final AppSettings settings;
   final int updatedAt;
 
+  /// 多端同步软删除墓碑表（key: `tx:<id>` / `cat:<id>` 等，value: 删除毫秒时间戳）
+  final Map<String, int> tombstones;
+
   AppData copyWith({
     int? version,
     List<LedgerTransaction>? transactions,
@@ -614,6 +647,7 @@ class AppData {
     List<DebtPlan>? debts,
     AppSettings? settings,
     int? updatedAt,
+    Map<String, int>? tombstones,
   }) {
     return AppData(
       version: version ?? this.version,
@@ -627,6 +661,7 @@ class AppData {
       debts: debts ?? this.debts,
       settings: settings ?? this.settings,
       updatedAt: updatedAt ?? this.updatedAt,
+      tombstones: tombstones ?? this.tombstones,
     );
   }
 
@@ -642,5 +677,6 @@ class AppData {
     'debts': debts.map((e) => e.toJson()).toList(),
     'settings': settings.toJson(),
     'updatedAt': updatedAt,
+    if (tombstones.isNotEmpty) 'tombstones': tombstones,
   };
 }

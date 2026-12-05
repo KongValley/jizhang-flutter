@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 
+import 'utils.dart';
+
 /// 跨平台文件导入/导出封装（Windows / Android SAF 均走 file_picker v13 静态 API）
 abstract interface class FileIo {
   Future<bool> saveTextFile({
@@ -56,6 +58,6 @@ class NativeFileIo implements FileIo {
     final bytes = await picked.readAsBytes();
     final text = utf8.decode(bytes);
     // 兼容 Windows 记事本等编辑器带 UTF-8 BOM 保存的备份文件
-    return text.startsWith('\uFEFF') ? text.substring(1) : text;
+    return stripUtf8Bom(text);
   }
 }

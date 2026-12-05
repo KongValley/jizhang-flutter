@@ -7,10 +7,8 @@ import 'utils.dart';
 const String storageKey = 'jizhang.data.v1';
 const int dataVersion = 4;
 
-final RegExp _dateRe = RegExp(r'^\d{4}-\d{2}-\d{2}$');
-final RegExp _monthRe = RegExp(r'^\d{4}-\d{2}$');
-
-bool _isDate(Object? value) => value is String && _dateRe.hasMatch(value);
+bool _isDate(Object? value) => value is String && isValidDateKey(value);
+bool _isMonth(Object? value) => value is String && isValidMonthKey(value);
 
 const List<String> categoryColors = [
   '#f97316',
@@ -275,29 +273,47 @@ double? _toDouble(Object? v) {
 
 int? _toRoundedInt(Object? v) {
   final d = _toDouble(v);
-  return d?.round();
+  if (d == null) return null;
+  const maxSafe = 4503599627370496.0; // 1 << 52
+  return d.clamp(-maxSafe, maxSafe).round();
+}
+
+int? _toSafeCents(Object? v) {
+  final d = _toDouble(v);
+  if (d == null) return null;
+  final limit = maxSafeCents.toDouble();
+  return d.clamp(-limit, limit).round();
 }
 
 int _toTimestamp(Object? v) {
-  final d = _toDouble(v);
-  if (d == null || d == 0) return DateTime.now().millisecondsSinceEpoch;
-  return d.round();
+  final n = _toRoundedInt(v);
+  if (n == null || n <= 0) return DateTime.now().millisecondsSinceEpoch;
+  return n;
+}
+
+int _toOptionalTimestamp(Object? v) {
+  final n = _toRoundedInt(v);
+  return (n != null && n > 0) ? n : 0;
 }
 
 LedgerTransaction? _normalizeTx(Object? input) {
   if (input is! Map) return null;
   final type = TxType.fromValue(input['type']);
-  final amount = _toRoundedInt(input['amount']);
+  final amount = _toSafeCents(input['amount']);
   if (amount == null) return null;
   // 余额调整允许负数（调减），其余类型必须为正
   if (type == TxType.adjust ? amount == 0 : amount <= 0) return null;
   if (!_isDate(input['date'])) return null;
-  if (input['categoryId'] is! String || input['accountId'] is! String) {
+  final accountId = input['accountId'];
+  if (input['categoryId'] is! String || accountId is! String) {
     return null;
   }
   final rawTo = input['toAccountId'];
-  final isTransfer =
-      type == TxType.transfer && rawTo is String && rawTo.isNotEmpty;
+  if (type == TxType.transfer &&
+      (rawTo is! String || rawTo.isEmpty || rawTo == accountId)) {
+    return null;
+  }
+  final isTransfer = type == TxType.transfer && rawTo is String;
   final rawId = input['id'];
   final rawRule = input['sourceRuleId'];
   return LedgerTransaction(
@@ -305,7 +321,7 @@ LedgerTransaction? _normalizeTx(Object? input) {
     type: type,
     amount: amount,
     categoryId: input['categoryId'] as String,
-    accountId: input['accountId'] as String,
+    accountId: accountId,
     toAccountId: isTransfer ? rawTo : null,
     note: input['note'] is String ? input['note'] as String : '',
     date: input['date'] as String,
@@ -335,6 +351,7 @@ LedgerCategory? _normalizeCategory(Object? input) {
         : categoryColors[11],
     type: MoneyType.fromValue(input['type']),
     archived: input['archived'] == true,
+    updatedAt: _toOptionalTimestamp(input['updatedAt']),
   );
 }
 
@@ -368,32 +385,34 @@ Account? _normalizeAccount(Object? input) {
     name: nameStr,
     kind: kind,
     nature: nature,
-    initialBalance: _toRoundedInt(input['initialBalance']) ?? 0,
+    initialBalance: _toSafeCents(input['initialBalance']) ?? 0,
     dueDay: dueDay,
     archived: input['archived'] == true,
+    updatedAt: _toOptionalTimestamp(input['updatedAt']),
   );
 }
 
 Budget? _normalizeBudget(Object? input) {
   if (input is! Map) return null;
-  final amount = _toRoundedInt(input['amount']);
+  final amount = _toSafeCents(input['amount']);
   if (amount == null || amount <= 0) return null;
   final month = input['month'];
-  if (month is! String || !_monthRe.hasMatch(month)) return null;
+  if (!_isMonth(month)) return null;
   final categoryId = input['categoryId'];
   if (categoryId is! String) return null;
   final rawId = input['id'];
   return Budget(
     id: rawId is String && rawId.isNotEmpty ? rawId : uid('b-'),
-    month: month,
+    month: month as String,
     categoryId: categoryId,
     amount: amount,
+    updatedAt: _toOptionalTimestamp(input['updatedAt']),
   );
 }
 
 RecurringRule? _normalizeRecurring(Object? input) {
   if (input is! Map) return null;
-  final amount = _toRoundedInt(input['amount']);
+  final amount = _toSafeCents(input['amount']);
   if (amount == null || amount <= 0) return null;
   if (input['categoryId'] is! String || input['accountId'] is! String) {
     return null;
@@ -426,6 +445,7 @@ RecurringRule? _normalizeRecurring(Object? input) {
     auto: input['auto'] == true,
     enabled: input['enabled'] != false,
     createdAt: _toTimestamp(input['createdAt']),
+    updatedAt: _toOptionalTimestamp(input['updatedAt']),
   );
 }
 
@@ -443,7 +463,7 @@ RecurringDue? _normalizeDue(Object? input) {
 
 QuickTemplate? _normalizeTemplate(Object? input) {
   if (input is! Map) return null;
-  final amount = _toRoundedInt(input['amount']);
+  final amount = _toSafeCents(input['amount']);
   if (amount == null || amount <= 0) return null;
   if (input['categoryId'] is! String || input['accountId'] is! String) {
     return null;
@@ -459,6 +479,7 @@ QuickTemplate? _normalizeTemplate(Object? input) {
     accountId: input['accountId'] as String,
     note: input['note'] is String ? input['note'] as String : '',
     createdAt: _toTimestamp(input['createdAt']),
+    updatedAt: _toOptionalTimestamp(input['updatedAt']),
   );
 }
 
@@ -466,10 +487,10 @@ DebtPlan? _normalizeDebtPlan(Object? input) {
   if (input is! Map) return null;
   final accountId = input['accountId'];
   if (accountId is! String || accountId.isEmpty) return null;
-  final principal = _toRoundedInt(input['principal']);
+  final principal = _toSafeCents(input['principal']);
   if (principal == null || principal < 0) return null;
-  final monthlyPayment = (_toRoundedInt(input['monthlyPayment']) ?? 0)
-      .clamp(0, 1 << 50);
+  final monthlyPayment = (_toSafeCents(input['monthlyPayment']) ?? 0)
+      .clamp(0, maxSafeCents);
   final rawApr = _toDouble(input['apr']) ?? 0.0;
   final apr = clampDouble(rawApr, 0, 100);
   final rawTarget = input['targetDate'];
@@ -480,10 +501,9 @@ DebtPlan? _normalizeDebtPlan(Object? input) {
     principal: principal,
     monthlyPayment: monthlyPayment,
     apr: apr,
-    targetDate: rawTarget is String && _monthRe.hasMatch(rawTarget)
-        ? rawTarget
-        : null,
+    targetDate: _isMonth(rawTarget) ? rawTarget as String : null,
     createdAt: _toTimestamp(input['createdAt']),
+    updatedAt: _toOptionalTimestamp(input['updatedAt']),
   );
 }
 
@@ -567,6 +587,25 @@ AppData normalizeData(Object? input) {
         : const <String>[],
   );
 
+  final rawTombstones = input['tombstones'];
+  final tombstones = <String, int>{};
+  if (rawTombstones is Map) {
+    for (final entry in rawTombstones.entries) {
+      final k = entry.key;
+      final ts = _toOptionalTimestamp(entry.value);
+      if (k is String && k.isNotEmpty && ts > 0) {
+        tombstones[k] = ts;
+      }
+    }
+  }
+  if (tombstones.length > 1000) {
+    final sorted = tombstones.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    tombstones
+      ..clear()
+      ..addEntries(sorted.take(1000));
+  }
+
   return AppData(
     version: dataVersion,
     transactions: transactions,
@@ -579,6 +618,7 @@ AppData normalizeData(Object? input) {
     debts: debts,
     settings: settings,
     updatedAt: _toTimestamp(input['updatedAt']),
+    tombstones: tombstones,
   );
 }
 
@@ -625,9 +665,12 @@ AppData loadData(StorageAdapter adapter) {
   } catch (_) {
     throw const DataCorruptedException('<read-error>');
   }
-  if (raw == null || raw.isEmpty) return seedData();
+  if (raw == null) return seedData();
+  if (raw.trim().isEmpty) {
+    throw const DataCorruptedException('<empty-file>');
+  }
   try {
-    final cleaned = raw.startsWith('\uFEFF') ? raw.substring(1) : raw;
+    final cleaned = stripUtf8Bom(raw);
     return normalizeData(jsonDecode(cleaned));
   } catch (_) {
     try {
@@ -654,12 +697,19 @@ bool saveData(StorageAdapter adapter, AppData data) {
 /* ---------------- 导出 ---------------- */
 
 final RegExp _csvEscapeRe = RegExp(r'[",\r\n]');
+final RegExp _csvFormulaRe = RegExp(r'^[=+\-@\t\r]');
+final RegExp _csvPureNumberRe = RegExp(r'^-?\d+(?:\.\d+)?$');
 
-String _csvCell(String value) {
-  if (_csvEscapeRe.hasMatch(value)) {
-    return '"${value.replaceAll('"', '""')}"';
+String _csvCell(String value, {bool allowNumeric = false}) {
+  var safe = value;
+  if (_csvFormulaRe.hasMatch(safe) &&
+      !(allowNumeric && _csvPureNumberRe.hasMatch(safe))) {
+    safe = "'$safe";
   }
-  return value;
+  if (_csvEscapeRe.hasMatch(safe)) {
+    return '"${safe.replaceAll('"', '""')}"';
+  }
+  return safe;
 }
 
 String toCsv(AppData data, {String? month}) {
@@ -708,7 +758,9 @@ String toCsv(AppData data, {String? month}) {
       t.note,
     ]);
   }
-  return '\uFEFF${rows.map((r) => r.map(_csvCell).join(',')).join('\r\n')}';
+  return '\uFEFF${rows.map((r) => [
+    for (var i = 0; i < r.length; i++) _csvCell(r[i], allowNumeric: i == 4),
+  ].join(',')).join('\r\n')}';
 }
 
 String toBackup(AppData data) {

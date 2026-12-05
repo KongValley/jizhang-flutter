@@ -8,7 +8,6 @@ library;
 
 import 'package:flutter/material.dart';
 
-import '../core/models.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_icons.dart';
 import '../widgets/common_ui.dart';
@@ -25,7 +24,6 @@ class StatsPage extends StatefulWidget {
     super.key,
     required this.month,
     required this.onMonthChange,
-    this.onEdit,
     this.onOpenSettings,
     this.view,
     this.onViewChange,
@@ -33,9 +31,6 @@ class StatsPage extends StatefulWidget {
 
   final String month;
   final ValueChanged<String> onMonthChange;
-
-  /// 预留：后续从统计页点开某笔记账时使用
-  final ValueChanged<LedgerTransaction>? onEdit;
   final VoidCallback? onOpenSettings;
 
   /// 受控视图；不传时由页面自己记住当前视图。
@@ -81,8 +76,8 @@ class _StatsPageState extends State<StatsPage> {
       ),
       children: <Widget>[
         // `.topbar`
-        SizedBox(
-          height: 50,
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 50),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 2),
             child: Row(

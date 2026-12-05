@@ -17,19 +17,7 @@ import '../widgets/charts.dart';
 import '../widgets/common_ui.dart';
 
 const int _months = 6;
-const List<FontFeature> _tabular = <FontFeature>[
-  FontFeature.tabularFigures(),
-];
-
-/// 四舍五入的整数除法（金额都是非负整数「分」）
-int _roundDiv(int value, int divisor) {
-  if (divisor <= 0) return 0;
-  return (2 * value + divisor) ~/ (2 * divisor);
-}
-
-/// 百分比（四舍五入到整数）
-int _roundPct(int part, int whole) =>
-    whole <= 0 ? 0 : _roundDiv(part * 100, whole);
+const List<FontFeature> _tabular = tabularFigures;
 
 /// 百分比（保留一位小数）
 String _pct1(int part, int whole) {
@@ -37,20 +25,46 @@ String _pct1(int part, int whole) {
   return ((part.abs() * 100) / whole.abs()).toStringAsFixed(1);
 }
 
-class BalanceView extends StatelessWidget {
+class BalanceView extends StatefulWidget {
   const BalanceView({super.key, required this.month, this.onOpenDebt});
 
   final String month;
   final VoidCallback? onOpenDebt;
 
   @override
-  Widget build(BuildContext context) {
-    final AppColors colors = context.colors;
-    final AppData data = StoreScope.of(context).data;
-    final String today = todayKey();
-    final String nowMonth = today.substring(0, 7);
+  State<BalanceView> createState() => _BalanceViewState();
+}
 
-    // 本月按今天截算，历史月份按月末截算
+class _BalanceSnapshot {
+  const _BalanceSnapshot({
+    required this.data,
+    required this.month,
+    required this.today,
+    required this.cutoff,
+    required this.snapshot,
+    required this.points,
+  });
+
+  final AppData data;
+  final String month;
+  final String today;
+  final String cutoff;
+  final NetWorthSnapshot snapshot;
+  final List<WorthTrendPoint> points;
+}
+
+class _BalanceViewState extends State<BalanceView> {
+  _BalanceSnapshot? _cached;
+
+  _BalanceSnapshot _resolve(AppData data, String month, String today) {
+    final prev = _cached;
+    if (prev != null &&
+        identical(prev.data, data) &&
+        prev.month == month &&
+        prev.today == today) {
+      return prev;
+    }
+    final String nowMonth = today.substring(0, 7);
     final String cutoff = month == nowMonth ? today : monthEndKey(month);
     final NetWorthSnapshot snapshot = netWorthAt(data, cutoff);
     final List<WorthTrendPoint> points = balanceTrend(
@@ -59,12 +73,37 @@ class BalanceView extends StatelessWidget {
       _months,
       today: today,
     );
+    final next = _BalanceSnapshot(
+      data: data,
+      month: month,
+      today: today,
+      cutoff: cutoff,
+      snapshot: snapshot,
+      points: points,
+    );
+    _cached = next;
+    return next;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final AppColors colors = context.colors;
+    final AppData data = StoreScope.of(context).data;
+    final String today = todayKey();
+    final _BalanceSnapshot snap = _resolve(data, widget.month, today);
+    final String cutoff = snap.cutoff;
+    final NetWorthSnapshot snapshot = snap.snapshot;
+    final List<WorthTrendPoint> points = snap.points;
     final WorthTrendPoint base = points.first;
     final int prevNet = points.length >= 2 ? points[points.length - 2].net : 0;
 
     final int diff = snapshot.net - prevNet;
     final int diffLong = snapshot.net - base.net;
-    final int rate = _roundPct(snapshot.liabilities, snapshot.assets);
+    final String rateLabel = snapshot.liabilities <= 0
+        ? '资产负债率 0%'
+        : snapshot.assets <= 0
+        ? '资产负债率 >100%'
+        : '资产负债率 ${roundPct(snapshot.liabilities, snapshot.assets)}%';
     final int mm = int.parse(cutoff.substring(5, 7));
     final int dd = int.parse(cutoff.substring(8, 10));
 
@@ -229,7 +268,7 @@ class BalanceView extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                       ),
                       Text(
-                        '资产负债率 $rate%',
+                        rateLabel,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: faint,
@@ -253,7 +292,7 @@ class BalanceView extends StatelessWidget {
                   Expanded(
                     child: Row(
                       children: <Widget>[
-                        const _CardTitle('资产'),
+                        const AppCardTitle('资产'),
                         const SizedBox(width: 6),
                         _CardCount('${assetItems.length}'),
                       ],
@@ -311,7 +350,7 @@ class BalanceView extends StatelessWidget {
                   Expanded(
                     child: Row(
                       children: <Widget>[
-                        const _CardTitle('负债'),
+                        const AppCardTitle('负债'),
                         const SizedBox(width: 6),
                         _CardCount('${liabilityItems.length}'),
                       ],
@@ -356,8 +395,8 @@ class BalanceView extends StatelessWidget {
                     ],
                   ),
                 ),
-              if (liabilityItems.isNotEmpty && onOpenDebt != null)
-                _WorthLink(label: '查看还款进度与预测', onTap: onOpenDebt!),
+              if (liabilityItems.isNotEmpty && widget.onOpenDebt != null)
+                _WorthLink(label: '查看还款进度与预测', onTap: widget.onOpenDebt!),
             ],
           ),
         ),
@@ -370,12 +409,12 @@ class BalanceView extends StatelessWidget {
             children: <Widget>[
               Row(
                 children: <Widget>[
-                  const Expanded(child: _CardTitle('近 $_months 个月资产负债')),
+                  const Expanded(child: AppCardTitle('近 $_months 个月资产负债')),
                   const SizedBox(width: 10),
-                  _InlineLegend(
-                    entries: <_LegendEntry>[
-                      _LegendEntry(colors.chartAsset, '资产'),
-                      _LegendEntry(colors.chartLiability, '负债'),
+                  AppInlineLegend(
+                    entries: <({String label, Color color, bool dashed})>[
+                      (label: '资产', color: colors.chartAsset, dashed: false),
+                      (label: '负债', color: colors.chartLiability, dashed: false),
                     ],
                   ),
                 ],
@@ -409,29 +448,6 @@ class BalanceView extends StatelessWidget {
 /* 卡片零件                                                             */
 /* ------------------------------------------------------------------ */
 
-/// `.card__title`
-class _CardTitle extends StatelessWidget {
-  const _CardTitle(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Text(
-      text,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        color: context.colors.text,
-        fontSize: 15,
-        fontWeight: FontWeight.w600,
-        letterSpacing: -0.15,
-        height: 1.35,
-      ),
-    );
-  }
-}
-
 /// `.card__count`
 class _CardCount extends StatelessWidget {
   const _CardCount(this.text);
@@ -450,53 +466,6 @@ class _CardCount extends StatelessWidget {
         fontWeight: FontWeight.w500,
         height: 1.45,
       ),
-    );
-  }
-}
-
-/// `.inline-legend`：卡片标题右侧的小圆点图例。
-class _LegendEntry {
-  const _LegendEntry(this.color, this.label);
-
-  final Color color;
-  final String label;
-}
-
-class _InlineLegend extends StatelessWidget {
-  const _InlineLegend({required this.entries});
-
-  final List<_LegendEntry> entries;
-
-  @override
-  Widget build(BuildContext context) {
-    final AppColors colors = context.colors;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        for (var i = 0; i < entries.length; i++) ...<Widget>[
-          if (i > 0) const SizedBox(width: 10),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Container(
-                width: 7,
-                height: 7,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: entries[i].color,
-                ),
-              ),
-              const SizedBox(width: 4),
-              Text(
-                entries[i].label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: colors.text3, fontSize: 11),
-              ),
-            ],
-          ),
-        ],
-      ],
     );
   }
 }
@@ -705,7 +674,7 @@ class _WorthLink extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         const SizedBox(height: 10),
-        const _DashedLine(),
+        const DashedLine(),
         const SizedBox(height: 6),
         Material(
           type: MaterialType.transparency,
@@ -760,49 +729,4 @@ class _Footnote extends StatelessWidget {
       ),
     );
   }
-}
-
-/// 一条虚线分隔线（CSS `border-bottom: 1px dashed`）。
-class _DashedLine extends StatelessWidget {
-  const _DashedLine();
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 1,
-      width: double.infinity,
-      child: CustomPaint(
-        painter: _DashedLinePainter(color: context.colors.line),
-      ),
-    );
-  }
-}
-
-class _DashedLinePainter extends CustomPainter {
-  _DashedLinePainter({required this.color});
-
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final Paint paint = Paint()
-      ..color = color
-      ..strokeWidth = 1;
-    const double dash = 4;
-    const double gap = 3;
-    final double y = size.height / 2;
-    double x = 0;
-    while (x < size.width) {
-      canvas.drawLine(
-        Offset(x, y),
-        Offset(math.min(x + dash, size.width), y),
-        paint,
-      );
-      x += dash + gap;
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _DashedLinePainter oldDelegate) =>
-      oldDelegate.color != color;
 }

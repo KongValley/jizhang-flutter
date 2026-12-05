@@ -61,77 +61,6 @@ Future<void> showTemplatesSheet(BuildContext context) {
   );
 }
 
-/// 弹层内容外层的键盘避让：键盘弹起时整体上移
-Widget _sheetBody({required BuildContext context, required Widget child}) {
-  return AnimatedPadding(
-    padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-    duration: const Duration(milliseconds: 200),
-    curve: Curves.easeOut,
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        Flexible(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(18, 2, 18, 22),
-            child: child,
-          ),
-        ),
-      ],
-    ),
-  );
-}
-
-/// `.field`：标签 + 控件 + 可选提示（[strongHint] 对应 `.field__hint.is-strong`）
-class _Field extends StatelessWidget {
-  const _Field({
-    required this.label,
-    required this.child,
-    this.hint,
-    this.strongHint = false,
-  });
-
-  final String label;
-  final Widget child;
-  final String? hint;
-  final bool strongHint;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.colors;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Text(
-            label,
-            style: _ts(
-              colors,
-              size: 12,
-              weight: FontWeight.w600,
-              color: colors.text3,
-            ),
-          ),
-          const SizedBox(height: 8),
-          child,
-          if (hint != null) ...<Widget>[
-            const SizedBox(height: 8),
-            Text(
-              hint!,
-              style: _ts(
-                colors,
-                size: 11.5,
-                color: strongHint ? colors.text2 : colors.text3,
-                height: 1.55,
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
 /// 数字文本：放不下时整体等比缩小而不是截断
 class _NumText extends StatelessWidget {
   const _NumText({
@@ -243,12 +172,13 @@ class _ReconcileSheetState extends State<_ReconcileSheet> {
 
   void _submit(Account? account, int signedTarget) {
     final store = StoreScope.of(context);
-    if (store.corrupted) {
-      showAppToast(context, '数据文件损坏，当前为只读保护模式', tone: ToastTone.warn);
-      return;
-    }
+    if (!guardWritableStore(context, store)) return;
     if (account == null) {
       showAppToast(context, '请选择要校准的账户');
+      return;
+    }
+    if (_amountCtrl.text.trim().isEmpty) {
+      showAppToast(context, '请填写实际金额', tone: ToastTone.warn);
       return;
     }
     final changed = store.reconcileAccount(account.id, signedTarget);
@@ -284,12 +214,12 @@ class _ReconcileSheetState extends State<_ReconcileSheet> {
       tabular: true,
     );
 
-    return _sheetBody(
+    return appSheetBody(
       context: context,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          _Field(
+          AppFormField(
             label: '账户',
             child: Wrap(
               spacing: 8,
@@ -361,12 +291,14 @@ class _ReconcileSheetState extends State<_ReconcileSheet> {
                 ),
               ),
             ),
-          _Field(
+          AppFormField(
             label: isLiability
                 ? (_negative ? '实际欠款' : '实际溢缴')
                 : (_negative ? '实际透支' : '实际余额'),
             hint: account == null
                 ? null
+                : _amountCtrl.text.trim().isEmpty
+                ? '请输入实际金额'
                 : (diff == 0
                       ? '余额一致，保存后不会产生记录'
                       : '将生成一笔 ${diff > 0 ? '调增' : '调减'} ${smartYuan(diff.abs())} 的调整记录（不计入收支）'),
@@ -438,10 +370,7 @@ class _TemplatesSheet extends StatelessWidget {
 
   Future<void> _remove(BuildContext context, QuickTemplate template) async {
     final store = StoreScope.of(context);
-    if (store.corrupted) {
-      showAppToast(context, '数据文件损坏，当前为只读保护模式', tone: ToastTone.warn);
-      return;
-    }
+    if (!guardWritableStore(context, store)) return;
     final ok = await showAppConfirm(
       context,
       title: '删除模板「${template.label}」？',
@@ -450,10 +379,7 @@ class _TemplatesSheet extends StatelessWidget {
       danger: true,
     );
     if (!ok || !context.mounted) return;
-    if (store.corrupted) {
-      showAppToast(context, '数据文件损坏，当前为只读保护模式', tone: ToastTone.warn);
-      return;
-    }
+    if (!guardWritableStore(context, store)) return;
     store.deleteTemplate(template.id);
     showAppToast(context, '模板已删除');
   }
@@ -468,7 +394,7 @@ class _TemplatesSheet extends StatelessWidget {
     };
     final accMap = <String, Account>{for (final a in data.accounts) a.id: a};
 
-    return _sheetBody(
+    return appSheetBody(
       context: context,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -567,16 +493,18 @@ class _TemplateRow extends StatelessWidget {
           const SizedBox(width: 12),
           Tooltip(
             message: '删除模板',
+            excludeFromSemantics: true,
             child: Semantics(
               button: true,
               label: '删除模板',
+              onTap: onDelete,
               excludeSemantics: true,
               child: InkWell(
                 onTap: onDelete,
                 borderRadius: BorderRadius.circular(8),
                 child: SizedBox(
-                  width: 26,
-                  height: 26,
+                  width: 38,
+                  height: 38,
                   child: Center(
                     child: AppIcon('trash', size: 16, color: colors.text2),
                   ),

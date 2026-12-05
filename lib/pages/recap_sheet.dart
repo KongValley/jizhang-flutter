@@ -39,80 +39,75 @@ class _RecapContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      children: <Widget>[
-        SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(18, 0, 18, 22),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              const SizedBox(height: 8),
-              _RecapHero(recap: recap),
-              const SizedBox(height: 14),
-              _RecapGrid(recap: recap),
-              if (recap.top != null)
-                _RecapSection(
-                  title: '钱花在哪',
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      _RecapTop(top: recap.top!, frequent: recap.frequent),
-                    ],
-                  ),
-                ),
-              if (recap.biggest != null)
-                _RecapSection(
-                  title: '最大的一笔',
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      _RecapBiggest(biggest: recap.biggest!),
-                    ],
-                  ),
-                ),
-              if (recap.budget != null)
-                _RecapSection(
-                  title: '预算',
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[_RecapBudget(budget: recap.budget!)],
-                  ),
-                ),
-              Padding(
-                padding: const EdgeInsets.only(top: 20),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 14,
-                  ),
-                  decoration: BoxDecoration(
-                    color: context.colors.primarySoft,
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: Text(
-                    recap.note,
-                    style: TextStyle(
-                      color: context.colors.primary,
-                      fontSize: 13,
-                      height: 1.65,
-                    ),
-                  ),
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(18, 0, 18, 22),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          const SizedBox(height: 8),
+          _RecapHero(recap: recap),
+          const SizedBox(height: 14),
+          _RecapGrid(recap: recap),
+          if (recap.top != null)
+            _RecapSection(
+              title: '钱花在哪',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  _RecapTop(top: recap.top!, frequent: recap.frequent),
+                ],
+              ),
+            ),
+          if (recap.biggest != null)
+            _RecapSection(
+              title: '最大的一笔',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  _RecapBiggest(biggest: recap.biggest!),
+                ],
+              ),
+            ),
+          if (recap.budget != null)
+            _RecapSection(
+              title: '预算',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[_RecapBudget(budget: recap.budget!)],
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.only(top: 20),
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 14,
+              ),
+              decoration: BoxDecoration(
+                color: context.colors.primarySoft,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Text(
+                recap.note,
+                style: TextStyle(
+                  color: context.colors.primary,
+                  fontSize: 13,
+                  height: 1.65,
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.only(top: 18),
-                child: AppButton(
-                  label: '收下这份小结',
-                  block: true,
-                  tall: true,
-                  onPressed: () => Navigator.of(context).pop(),
-                ),
-              ),
-            ],
+            ),
           ),
-        ),
-        const Positioned(top: 16, right: 26, child: _RecapClose()),
-      ],
+          Padding(
+            padding: const EdgeInsets.only(top: 18),
+            child: AppButton(
+              label: '收下这份小结',
+              block: true,
+              tall: true,
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -174,60 +169,62 @@ class _RecapHero extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GradientHeroCard(
-      radius: 22,
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          // 右上角有关闭按钮，给标题行留出空间避免重叠
-          Padding(
-            padding: const EdgeInsets.only(right: 44),
-            child: Text(
-              '${monthLabel(recap.month)} · 月度小结',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: Colors.white.withValues(alpha: 0.65),
-                fontSize: 11,
-                height: 1.45,
-              ),
-            ),
-          ),
-          const SizedBox(height: 6),
-          Padding(
-            padding: const EdgeInsets.only(right: 44),
-            child: Text(
-              recap.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 22,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -0.44,
-                height: 1.3,
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
+    return Stack(
+      children: <Widget>[
+        GradientHeroCard(
+          radius: 22,
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Text(
-                '这个月结余',
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.55),
-                  fontSize: 11,
-                  height: 1.45,
+              // 右上角有关闭按钮，给标题行留出空间避免重叠
+              Padding(
+                padding: const EdgeInsets.only(right: 44),
+                child: Text(
+                  '${monthLabel(recap.month)} · 月度小结',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.65),
+                    fontSize: 11,
+                    height: 1.45,
+                  ),
                 ),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
+              const SizedBox(height: 6),
+              Padding(
+                padding: const EdgeInsets.only(right: 44),
+                child: Text(
+                  recap.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.44,
+                    height: 1.3,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: <Widget>[
+                  Text(
+                    '这个月结余',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.55),
+                      fontSize: 11,
+                      height: 1.45,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
                   child: Text(
                     signedYuan(recap.net),
                     maxLines: 1,
@@ -258,8 +255,11 @@ class _RecapHero extends StatelessWidget {
               fontFeatures: _tabular,
             ),
           ),
-        ],
-      ),
+            ],
+          ),
+        ),
+        const Positioned(top: 8, right: 8, child: _RecapClose()),
+      ],
     );
   }
 }
@@ -307,7 +307,7 @@ class _RecapGrid extends StatelessWidget {
               child: _RecapTile(
                 label: '日均支出',
                 value: yuan(
-                  _roundDiv(recap.expense, recap.activeDays),
+                  roundDiv(recap.expense, recap.activeDays),
                   decimals: 0,
                 ),
                 hint: '按记账天数算',
@@ -328,12 +328,6 @@ class _RecapGrid extends StatelessWidget {
       ],
     );
   }
-}
-
-/// 四舍五入的整数除法（金额都是非负整数「分」）
-int _roundDiv(int value, int divisor) {
-  if (divisor <= 0) return 0;
-  return (2 * value + divisor) ~/ (2 * divisor);
 }
 
 class _RecapTile extends StatelessWidget {
@@ -372,16 +366,19 @@ class _RecapTile extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 2),
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: valueColor ?? colors.text,
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              height: 1.45,
-              fontFeatures: _tabular,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              maxLines: 1,
+              style: TextStyle(
+                color: valueColor ?? colors.text,
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                height: 1.45,
+                fontFeatures: _tabular,
+              ),
             ),
           ),
           Text(
@@ -542,15 +539,22 @@ class _RecapBiggest extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.baseline,
           textBaseline: TextBaseline.alphabetic,
           children: <Widget>[
-            Text(
-              yuan(biggest.amount, decimals: 0),
-              maxLines: 1,
-              style: TextStyle(
-                color: colors.text,
-                fontSize: 18,
-                fontWeight: FontWeight.w700,
-                height: 1.45,
-                fontFeatures: _tabular,
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 160),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  yuan(biggest.amount, decimals: 0),
+                  maxLines: 1,
+                  style: TextStyle(
+                    color: colors.text,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    height: 1.45,
+                    fontFeatures: _tabular,
+                  ),
+                ),
               ),
             ),
             const SizedBox(width: 8),

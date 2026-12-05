@@ -133,7 +133,7 @@ class _RepaymentCalendarState extends State<RepaymentCalendar> {
         children: <Widget>[
           Row(
             children: <Widget>[
-              const Expanded(child: _CardTitle('还款日历')),
+              const Expanded(child: AppCardTitle('还款日历')),
               const SizedBox(width: 8),
               MonthSwitcher(
                 month: _month,
@@ -373,29 +373,6 @@ class _StatusTag extends StatelessWidget {
           fontWeight: FontWeight.w600,
           height: 1.45,
         ),
-      ),
-    );
-  }
-}
-
-/// `.card__title`
-class _CardTitle extends StatelessWidget {
-  const _CardTitle(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Text(
-      text,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        color: context.colors.text,
-        fontSize: 15,
-        fontWeight: FontWeight.w600,
-        letterSpacing: -0.15,
-        height: 1.35,
       ),
     );
   }
@@ -685,6 +662,7 @@ class _DayCell extends StatelessWidget {
       button: true,
       toggled: isSelected,
       label: labelParts.join('，'),
+      onTap: onTap,
       excludeSemantics: true,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 40),

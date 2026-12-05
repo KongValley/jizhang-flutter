@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'utils.dart';
+
 /// 预置默认 Turso 数据库地址（不含密钥）。
 const String defaultTursoDatabaseUrl =
     'libsql://jizhang-kongvalley.aws-ap-northeast-1.turso.io';
@@ -31,6 +33,7 @@ class TursoEnvConfig {
   String get maskedToken {
     final trimmed = authToken.trim();
     if (trimmed.isEmpty) return '(未设置)';
+    if (trimmed.length <= 4) return '***';
     if (trimmed.length <= 10) return '${trimmed.substring(0, 2)}***';
     return '${trimmed.substring(0, 6)}...${trimmed.substring(trimmed.length - 4)}';
   }
@@ -38,9 +41,7 @@ class TursoEnvConfig {
 
 /// 解析标准 `.env` 文本为键值对（支持 `#` 注释、`export ` 前缀、单双引号及 BOM）。
 Map<String, String> parseDotEnvContent(String content) {
-  final normalized = content.startsWith('\uFEFF')
-      ? content.substring(1)
-      : content;
+  final normalized = stripUtf8Bom(content);
   final result = <String, String>{};
   for (final rawLine in normalized.split(RegExp(r'\r?\n'))) {
     var line = rawLine.trim();

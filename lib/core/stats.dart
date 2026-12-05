@@ -22,22 +22,6 @@ class Summary {
 bool isMoneyTx(LedgerTransaction t) =>
     t.type == TxType.expense || t.type == TxType.income;
 
-String txTypeLabel(LedgerTransaction t, [List<Account>? accounts]) {
-  if (t.type == TxType.transfer) {
-    String findName(String? id) {
-      if (accounts == null || id == null) return '账户';
-      for (final a in accounts) {
-        if (a.id == id) return a.name;
-      }
-      return '账户';
-    }
-
-    return '${findName(t.accountId)} → ${findName(t.toAccountId)}';
-  }
-  if (t.type == TxType.adjust) return '余额调整';
-  return t.type == TxType.income ? '收入' : '支出';
-}
-
 /* ---------------- 基础汇总 ---------------- */
 
 List<LedgerTransaction> sortTx(List<LedgerTransaction> txs) {
@@ -217,26 +201,21 @@ List<CategoryTrendPoint> categoryTrend(
 
 /* ---------------- 账户余额 ---------------- */
 
-int _applyTx(int balance, LedgerTransaction t, String accountId) {
-  switch (t.type) {
-    case TxType.income:
-      return t.accountId == accountId ? balance + t.amount : balance;
-    case TxType.expense:
-      return t.accountId == accountId ? balance - t.amount : balance;
-    case TxType.transfer:
-      var next = balance;
-      if (t.accountId == accountId) next -= t.amount;
-      if (t.toAccountId == accountId) next += t.amount;
-      return next;
-    case TxType.adjust:
-      return t.accountId == accountId ? balance + t.amount : balance;
-  }
+int _txDeltaForAccount(LedgerTransaction t, String accountId) {
+  return switch (t.type) {
+    TxType.income => t.accountId == accountId ? t.amount : 0,
+    TxType.expense => t.accountId == accountId ? -t.amount : 0,
+    TxType.adjust => t.accountId == accountId ? t.amount : 0,
+    TxType.transfer =>
+      (t.accountId == accountId ? -t.amount : 0) +
+          (t.toAccountId == accountId ? t.amount : 0),
+  };
 }
 
 int accountBalance(List<LedgerTransaction> txs, Account account) {
   var balance = account.initialBalance;
   for (final t in txs) {
-    balance = _applyTx(balance, t, account.id);
+    balance += _txDeltaForAccount(t, account.id);
   }
   return balance;
 }
@@ -248,7 +227,7 @@ Map<String, int> balanceDeltas(
 }) {
   final deltas = <String, int>{};
   void add(String? id, int amount) {
-    if (id == null || id.isEmpty) return;
+    if (id == null || id.isEmpty || amount == 0) return;
     deltas[id] = (deltas[id] ?? 0) + amount;
   }
 
@@ -283,18 +262,25 @@ Map<String, int> balanceMap(
 
 AccountNature accountNature(Account account) => account.nature;
 
-/// 截至某一天（含当天）的账户余额
-int accountBalanceAt(
-  List<LedgerTransaction> txs,
-  Account account,
-  String cutoff,
-) {
-  var balance = account.initialBalance;
-  for (final t in txs) {
-    if (t.date.compareTo(cutoff) > 0) continue;
-    balance = _applyTx(balance, t, account.id);
+List<List<T?>> _chunkMonthWeeks<T>(String month, List<T> days) {
+  final (:y, :m) = parseMonth(month);
+  final firstWeekday = DateTime(y, m, 1).weekday - 1; // 周一为 0
+  final weeks = <List<T?>>[];
+  var current = List<T?>.filled(firstWeekday, null, growable: true);
+  for (final day in days) {
+    current.add(day);
+    if (current.length == 7) {
+      weeks.add(current);
+      current = <T?>[];
+    }
   }
-  return balance;
+  if (current.isNotEmpty) {
+    while (current.length < 7) {
+      current.add(null);
+    }
+    weeks.add(current);
+  }
+  return weeks;
 }
 
 class AdjustTxPayload {
@@ -549,10 +535,6 @@ BudgetStatus budgetStatus(
     dailyLeft: daysLeft > 0 ? max(remaining, 0) / daysLeft : 0,
   );
 }
-
-int daysLeftInMonth(String month) => monthProgress(month).left;
-
-int daysTotal(String month) => daysInMonth(month);
 
 /* ---------------- 日均预算提醒 ---------------- */
 
@@ -828,23 +810,7 @@ HeatmapData expenseHeatmap(List<LedgerTransaction> txs, String month) {
     }
   }
 
-  final (:y, :m) = parseMonth(month);
-  final firstWeekday = DateTime(y, m, 1).weekday - 1; // 周一为 0
-  final weeks = <List<HeatDay?>>[];
-  var current = List<HeatDay?>.filled(firstWeekday, null, growable: true);
-  for (final day in days) {
-    current.add(day);
-    if (current.length == 7) {
-      weeks.add(current);
-      current = <HeatDay?>[];
-    }
-  }
-  if (current.isNotEmpty) {
-    while (current.length < 7) {
-      current.add(null);
-    }
-    weeks.add(current);
-  }
+  final weeks = _chunkMonthWeeks(month, days);
 
   return HeatmapData(
     weeks: weeks.length > 6 ? weeks.sublist(weeks.length - 6) : weeks,
@@ -1150,22 +1116,19 @@ PayoffForecast forecastPayoff(
     );
   }
 
-  int months;
+  var months = 0;
+  var interestSum = 0.0;
   if (rate == 0) {
     months = (owed / monthlyPayment).ceil();
   } else {
-    final val =
-        log(monthlyPayment / (monthlyPayment - exactInterest)) / log(1 + rate);
-    if (!val.isFinite) {
-      return PayoffForecast(
-        months: null,
-        date: null,
-        monthlyInterest: monthlyInterest,
-        totalInterest: 0,
-        feasible: false,
-      );
+    var rem = owed.toDouble();
+    const eps = 1e-6;
+    while (rem > eps && months <= 1200) {
+      months += 1;
+      final stepInterest = rem * rate;
+      interestSum += stepInterest;
+      rem = rem + stepInterest - monthlyPayment;
     }
-    months = max(1, val.ceil());
   }
   if (months <= 0 || months > 1200) {
     return PayoffForecast(
@@ -1177,9 +1140,7 @@ PayoffForecast forecastPayoff(
     );
   }
 
-  final totalInterest = rate == 0
-      ? 0
-      : max(0, months * monthlyPayment - owed);
+  final totalInterest = rate == 0 ? 0 : max(0, interestSum.round());
   return PayoffForecast(
     months: months,
     date: addMonths(start, months),
@@ -1674,27 +1635,7 @@ RepaymentCalendarData repaymentCalendar(
     );
   }
 
-  final (:y, :m) = parseMonth(month);
-  final firstWeekday = DateTime(y, m, 1).weekday - 1;
-  final weeks = <List<RepaymentCalendarDay?>>[];
-  var current = List<RepaymentCalendarDay?>.filled(
-    firstWeekday,
-    null,
-    growable: true,
-  );
-  for (final day in days) {
-    current.add(day);
-    if (current.length == 7) {
-      weeks.add(current);
-      current = <RepaymentCalendarDay?>[];
-    }
-  }
-  if (current.isNotEmpty) {
-    while (current.length < 7) {
-      current.add(null);
-    }
-    weeks.add(current);
-  }
+  final weeks = _chunkMonthWeeks(month, days);
 
   var totalExpected = 0;
   var totalRepaid = 0;
@@ -1840,7 +1781,7 @@ class ParsedQuickAdd {
 }
 
 final RegExp _amountPattern = RegExp(
-  r'(?:^|\s)(\d{1,7}(?:\.\d{1,2})?)(?:\s*元)?(?=\s|$)',
+  r'(?:^|\s)[¥￥]?(\d{1,7}(?:\.\d{1,2})?)(?:\s*元)?(?=\s|$)',
 );
 
 /// 解析“早餐 12”“打车 25.5元”这类输入
@@ -1858,7 +1799,6 @@ ParsedQuickAdd? parseQuickAdd(
 
   final rest =
       '${raw.substring(0, match.start)} ${raw.substring(match.end)}'
-          .replaceAll('元', ' ')
           .trim()
           .replaceAll(RegExp(r'\s+'), ' ');
 

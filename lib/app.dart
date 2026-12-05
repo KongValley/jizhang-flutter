@@ -98,6 +98,7 @@ class _JizhangAppState extends State<JizhangApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      widget.store.processDueRecurringIfNeeded();
       unawaited(_syncService.syncIfAuto());
       return;
     }
@@ -285,7 +286,6 @@ class _AppShellState extends State<_AppShell> {
         key: const ValueKey('tab-stats'),
         month: _month,
         onMonthChange: (m) => setState(() => _month = m),
-        onEdit: _openEdit,
         onOpenSettings: () => setState(() => _tab = TabKey.settings),
         view: _statsView,
         onViewChange: (v) => setState(() => _statsView = v),

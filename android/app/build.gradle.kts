@@ -67,11 +67,31 @@ android {
         release {
             // Configure android/key.properties (or JIZHANG_KEYSTORE_* env vars)
             // for production releases so updates keep a consistent signature.
+            val requireSigning =
+                (project.findProperty("requireReleaseSigning")?.toString() == "true") ||
+                (System.getenv("REQUIRE_RELEASE_SIGNING") == "true") ||
+                (System.getenv("CI") == "true")
+            if (!hasReleaseSigning) {
+                if (requireSigning) {
+                    throw GradleException(
+                        "Release signing keystore not configured. Set android/key.properties or JIZHANG_KEYSTORE_*."
+                    )
+                }
+                logger.warn(
+                    "WARNING: android/key.properties or JIZHANG_KEYSTORE_* is missing; falling back to debug signing."
+                )
+            }
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")
             } else {
                 signingConfigs.getByName("debug")
             }
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
 }

@@ -266,13 +266,17 @@ void main() {
         expect(store.data.recurring.last.amount, 6660);
         expect(store.data.recurring.last.anchorDay, int.parse(todayKey().substring(8, 10)));
 
-        // 删除周期账单
+        // 新建且今天到期的周期账单（非自动）会立刻生成待入账项
+        expect(store.data.recurringDues.length, 1);
+
+        // 删除周期账单（定位可点击的 _RecurringRow，避免与顶部待入账卡片重名冲突）
+        final ruleRowFinder = find.widgetWithText(InkWell, '视频会员');
         await tester.scrollUntilVisible(
-          find.text('视频会员'),
+          ruleRowFinder,
           200,
           scrollable: scrollable,
         );
-        await tester.tap(find.text('视频会员'));
+        await tester.tap(ruleRowFinder);
         await _settle(tester);
         await tester.tap(find.text('删除该周期账单'));
         await _settle(tester);

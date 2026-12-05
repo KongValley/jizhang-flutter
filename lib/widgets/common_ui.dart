@@ -13,14 +13,287 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+import '../core/store.dart';
 import '../core/utils.dart';
 import '../theme/app_theme.dart';
 import 'app_icons.dart';
 
 /// 等宽数字（`font-variant-numeric: tabular-nums`），金额、月份等需要上下对齐的地方用。
-const List<FontFeature> _tabularFigures = <FontFeature>[
+const List<FontFeature> tabularFigures = <FontFeature>[
   FontFeature.tabularFigures(),
 ];
+
+const List<FontFeature> _tabularFigures = tabularFigures;
+
+/// 统一只读保护检查，防止多处提示语漂移。
+bool guardWritableStore(BuildContext context, AppStore store) {
+  if (!store.corrupted) return true;
+  showAppToast(
+    context,
+    '当前处于只读保护模式，请先恢复备份或重置数据',
+    tone: ToastTone.warn,
+  );
+  return false;
+}
+
+TextStyle appTextStyle(
+  AppColors colors, {
+  required double size,
+  FontWeight weight = FontWeight.w400,
+  Color? color,
+  double? letterSpacing,
+  double height = 1.45,
+  bool tabular = false,
+}) => TextStyle(
+  fontSize: size,
+  fontWeight: weight,
+  color: color ?? colors.text,
+  letterSpacing: letterSpacing ?? 0,
+  height: height,
+  fontFeatures: tabular ? tabularFigures : null,
+);
+
+/// 共用的弹出表单滚动体，避让软键盘并留出底部安全空间。
+Widget appSheetBody({
+  required BuildContext context,
+  required Widget child,
+  Widget? footer,
+}) {
+  final AppColors colors = context.colors;
+  final bool pinned = footer != null;
+  return AnimatedPadding(
+    padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+    duration: const Duration(milliseconds: 200),
+    curve: Curves.easeOut,
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Flexible(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(18, 2, 18, pinned ? 10 : 22),
+            child: child,
+          ),
+        ),
+        if (footer != null)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
+            decoration: BoxDecoration(
+              color: colors.surface,
+              border: Border(top: BorderSide(color: colors.line)),
+            ),
+            child: footer,
+          ),
+      ],
+    ),
+  );
+}
+
+class AppCardTitle extends StatelessWidget {
+  const AppCardTitle(this.text, {super.key, this.trailing});
+
+  final String text;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget title = Text(
+      text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: appTextStyle(
+        context.colors,
+        size: 15,
+        weight: FontWeight.w600,
+        letterSpacing: -0.15,
+        height: 1.35,
+      ),
+    );
+    if (trailing == null) return title;
+    return Row(
+      children: <Widget>[
+        Expanded(child: title),
+        const SizedBox(width: 10),
+        trailing!,
+      ],
+    );
+  }
+}
+
+class AppFormField extends StatelessWidget {
+  const AppFormField({
+    super.key,
+    required this.label,
+    required this.child,
+    this.hint,
+    this.strongHint = false,
+  });
+
+  final String label;
+  final String? hint;
+  final bool strongHint;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(
+            label,
+            style: appTextStyle(
+              colors,
+              size: 12,
+              weight: FontWeight.w600,
+              color: colors.text3,
+            ),
+          ),
+          const SizedBox(height: 8),
+          child,
+          if (hint != null) ...<Widget>[
+            const SizedBox(height: 8),
+            Text(
+              hint!,
+              style: appTextStyle(
+                colors,
+                size: 11.5,
+                color: strongHint ? colors.text2 : colors.text3,
+                height: 1.55,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class DashedLine extends StatelessWidget {
+  const DashedLine({super.key, this.color});
+
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 1,
+      width: double.infinity,
+      child: CustomPaint(
+        painter: _DashedLinePainter(color ?? context.colors.line),
+      ),
+    );
+  }
+}
+
+class _DashedLinePainter extends CustomPainter {
+  const _DashedLinePainter(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1;
+    var x = 0.0;
+    while (x < size.width) {
+      canvas.drawLine(
+        Offset(x, size.height / 2),
+        Offset(math.min(x + 4, size.width), size.height / 2),
+        paint,
+      );
+      x += 7;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DashedLinePainter oldDelegate) =>
+      oldDelegate.color != color;
+}
+
+class AppInlineLegend extends StatelessWidget {
+  const AppInlineLegend({super.key, required this.entries});
+
+  final List<({String label, Color color, bool dashed})> entries;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    return Wrap(
+      spacing: 10,
+      runSpacing: 4,
+      children: <Widget>[
+        for (final e in entries)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (e.dashed)
+                SizedBox(width: 14, child: DashedLine(color: e.color))
+              else
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: e.color,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              const SizedBox(width: 4),
+              Text(
+                e.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: appTextStyle(colors, size: 11, color: colors.text3),
+              ),
+            ],
+          ),
+      ],
+    );
+  }
+}
+
+class DueDayTextFormatter extends TextInputFormatter {
+  const DueDayTextFormatter();
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final raw = newValue.text.trim();
+    if (raw.isEmpty) return newValue;
+    if (!RegExp(r'^\d{1,2}$').hasMatch(raw)) return oldValue;
+    final val = int.tryParse(raw);
+    if (val == null || val < 1 || val > 31) return oldValue;
+    return newValue;
+  }
+}
+
+class DecimalTextFormatter extends TextInputFormatter {
+  const DecimalTextFormatter({
+    this.maxIntegerDigits = 8,
+    this.maxDecimalDigits = 2,
+  });
+
+  final int maxIntegerDigits;
+  final int maxDecimalDigits;
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final raw = newValue.text;
+    if (raw.isEmpty) return newValue;
+    final re = RegExp(
+      '^\\d{0,$maxIntegerDigits}(?:\\.\\d{0,$maxDecimalDigits})?\$',
+    );
+    return re.hasMatch(raw) ? newValue : oldValue;
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /* 内部小零件                                                           */
@@ -347,10 +620,14 @@ class _ToastHostState extends State<_ToastHost>
     if (media == null) {
       return 88;
     }
-    if (media.viewInsets.bottom > 0) {
-      return media.viewInsets.bottom + 20;
-    }
-    return 88 + media.padding.bottom;
+    final double raw = media.viewInsets.bottom > 0
+        ? media.viewInsets.bottom + 20
+        : 88 + media.padding.bottom;
+    final double maxBottom = math.max(
+      16.0,
+      media.size.height - media.padding.top - 72,
+    );
+    return raw.clamp(16.0, maxBottom);
   }
 
   @override
@@ -360,55 +637,60 @@ class _ToastHostState extends State<_ToastHost>
       left: 0,
       right: 0,
       bottom: _bottomInset(context),
-      child: IgnorePointer(
-        child: AnimatedBuilder(
-          animation: _curve,
-          builder: (BuildContext context, Widget? child) {
-            final double t = _curve.value;
-            return Opacity(
-              opacity: t.clamp(0.0, 1.0).toDouble(),
-              child: Transform.translate(
-                offset: Offset(0, 10 * (1 - t)),
-                child: Transform.scale(scale: 0.96 + 0.04 * t, child: child),
-              ),
-            );
-          },
-          child: Align(
-            alignment: Alignment.bottomCenter,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(999),
-                  boxShadow: <BoxShadow>[
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.28),
-                      offset: const Offset(0, 14),
-                      blurRadius: cssBlur(34),
-                    ),
-                  ],
+      child: Semantics(
+        liveRegion: true,
+        container: true,
+        label: widget.message,
+        child: IgnorePointer(
+          child: AnimatedBuilder(
+            animation: _curve,
+            builder: (BuildContext context, Widget? child) {
+              final double t = _curve.value;
+              return Opacity(
+                opacity: t.clamp(0.0, 1.0).toDouble(),
+                child: Transform.translate(
+                  offset: Offset(0, 10 * (1 - t)),
+                  child: Transform.scale(scale: 0.96 + 0.04 * t, child: child),
                 ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(999),
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
-                    child: Container(
-                      color: warn
-                          ? const Color(0xF5783F04)
-                          : const Color(0xF0161A22),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 10,
+              );
+            },
+            child: Align(
+              alignment: Alignment.bottomCenter,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(999),
+                    boxShadow: <BoxShadow>[
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.28),
+                        offset: const Offset(0, 14),
+                        blurRadius: cssBlur(34),
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          _toastIcon(warn),
-                          const SizedBox(width: 8),
-                          Flexible(
-                            child: Text(widget.message, style: _toastText),
-                          ),
-                        ],
+                    ],
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
+                      child: Container(
+                        color: warn
+                            ? const Color(0xF5783F04)
+                            : const Color(0xF0161A22),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 10,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            _toastIcon(warn),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(widget.message, style: _toastText),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -509,7 +791,7 @@ class _AppButtonState extends State<AppButton> {
     final Color foreground = !enabled
         ? colors.text3
         : filled
-        ? Colors.white
+        ? (primary || !colors.isDark ? Colors.white : colors.bg)
         : soft
         ? colors.primary
         : colors.text2;
@@ -578,7 +860,7 @@ class _AppButtonState extends State<AppButton> {
                     Flexible(
                       child: Text(
                         widget.label!,
-                        maxLines: 1,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
@@ -1231,26 +1513,27 @@ class _CircleIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Opacity(
-      opacity: enabled ? 1 : 0.28,
-      child: Tooltip(
-        message: tooltip,
-        child: _InkTap(
-          shape: const CircleBorder(),
-          onTap: enabled ? onTap : null,
-          hover: hoverColor,
-          highlight: hoverColor,
-          child: SizedBox(
-            width: 28,
-            height: 28,
-            child: Center(
-              child: ExcludeSemantics(
-                child: AppIcon(icon, size: 17, color: color),
-              ),
-            ),
-          ),
+    final Widget button = Semantics(
+      button: true,
+      enabled: enabled,
+      label: tooltip,
+      onTap: enabled ? onTap : null,
+      excludeSemantics: true,
+      child: _InkTap(
+        shape: const CircleBorder(),
+        onTap: enabled ? onTap : null,
+        hover: hoverColor,
+        highlight: hoverColor,
+        child: SizedBox(
+          width: 34,
+          height: 34,
+          child: Center(child: AppIcon(icon, size: 17, color: color)),
         ),
       ),
+    );
+    return Opacity(
+      opacity: enabled ? 1 : 0.28,
+      child: enabled ? Tooltip(message: tooltip, child: button) : button,
     );
   }
 }
@@ -1268,28 +1551,36 @@ class _MonthResetPill extends StatelessWidget {
     final Color overlay = onCard
         ? Colors.white.withValues(alpha: 0.14)
         : colors.primary.withValues(alpha: 0.1);
-    return _InkTap(
-      shape: const StadiumBorder(),
+    return Semantics(
+      button: true,
+      label: '回到本月',
       onTap: onTap,
-      hover: overlay,
-      highlight: overlay,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-        decoration: BoxDecoration(
-          color: onCard ? Colors.white.withValues(alpha: 0.14) : colors.surface,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: onCard ? Colors.white.withValues(alpha: 0.24) : colors.line,
+      excludeSemantics: true,
+      child: _InkTap(
+        shape: const StadiumBorder(),
+        onTap: onTap,
+        hover: overlay,
+        highlight: overlay,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 32),
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+          decoration: BoxDecoration(
+            color: onCard ? Colors.white.withValues(alpha: 0.14) : colors.surface,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: onCard ? Colors.white.withValues(alpha: 0.24) : colors.line,
+            ),
           ),
-        ),
-        child: Text(
-          '本月',
-          style: TextStyle(
-            color: onCard ? Colors.white : colors.primary,
-            fontSize: 11,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 0,
-            height: 1.45,
+          child: Text(
+            '本月',
+            style: TextStyle(
+              color: onCard ? Colors.white : colors.primary,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0,
+              height: 1.45,
+            ),
           ),
         ),
       ),
@@ -1574,7 +1865,7 @@ class AppToggle extends StatefulWidget {
   });
 
   final bool value;
-  final ValueChanged<bool> onChanged;
+  final ValueChanged<bool>? onChanged;
 
   /// 没有可见文字说明时传给读屏的名称。
   final String? semanticLabel;
@@ -1621,55 +1912,63 @@ class _AppToggleState extends State<AppToggle>
     super.dispose();
   }
 
-  void _handleTap() => widget.onChanged(!widget.value);
+  void _handleTap() => widget.onChanged?.call(!widget.value);
 
   @override
   Widget build(BuildContext context) {
     final AppColors colors = context.colors;
-    return Semantics(
-      toggled: widget.value,
-      label: widget.semanticLabel,
-      onTap: _handleTap,
-      excludeSemantics: true,
-      child: _InkTap(
-        shape: const StadiumBorder(),
-        onTap: _handleTap,
-        hover: colors.text.withValues(alpha: 0.05),
-        highlight: colors.text.withValues(alpha: 0.08),
-        child: AnimatedBuilder(
-          animation: _curve,
-          builder: (BuildContext context, Widget? child) {
-            final double t = _curve.value;
-            return Container(
-              width: 42,
-              height: 25,
-              decoration: BoxDecoration(
-                color: Color.lerp(colors.surface2, colors.primary, t),
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(
-                  color: Color.lerp(colors.lineStrong, colors.primary, t)!,
+    final bool enabled = widget.onChanged != null;
+    return Opacity(
+      opacity: enabled ? 1 : 0.45,
+      child: Semantics(
+        toggled: widget.value,
+        enabled: enabled,
+        label: widget.semanticLabel,
+        onTap: enabled ? _handleTap : null,
+        excludeSemantics: true,
+        child: _InkTap(
+          shape: const StadiumBorder(),
+          onTap: enabled ? _handleTap : null,
+          hover: colors.text.withValues(alpha: 0.05),
+          highlight: colors.text.withValues(alpha: 0.08),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 8),
+            child: AnimatedBuilder(
+              animation: _curve,
+              builder: (BuildContext context, Widget? child) {
+                final double t = _curve.value;
+                return Container(
+                  width: 42,
+                  height: 25,
+                  decoration: BoxDecoration(
+                    color: Color.lerp(colors.surface2, colors.primary, t),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: Color.lerp(colors.lineStrong, colors.primary, t)!,
+                    ),
+                  ),
+                  child: Stack(
+                    children: <Widget>[
+                      Positioned(left: 3 + 17 * t, top: 2.5, child: child!),
+                    ],
+                  ),
+                );
+              },
+              child: Container(
+                width: 18,
+                height: 18,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                  boxShadow: <BoxShadow>[
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.22),
+                      offset: const Offset(0, 1),
+                      blurRadius: cssBlur(3),
+                    ),
+                  ],
                 ),
               ),
-              child: Stack(
-                children: <Widget>[
-                  Positioned(left: 3 + 17 * t, top: 2.5, child: child!),
-                ],
-              ),
-            );
-          },
-          child: Container(
-            width: 18,
-            height: 18,
-            decoration: BoxDecoration(
-              color: Colors.white,
-              shape: BoxShape.circle,
-              boxShadow: <BoxShadow>[
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.22),
-                  offset: const Offset(0, 1),
-                  blurRadius: cssBlur(3),
-                ),
-              ],
             ),
           ),
         ),
@@ -1938,7 +2237,9 @@ class AppChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final AppColors colors = context.colors;
-    final Color foreground = active ? Colors.white : colors.text2;
+    final Color foreground = active
+        ? (colors.isDark ? colors.bg : Colors.white)
+        : colors.text2;
     final Color background = active
         ? colors.primary
         : (dashed ? Colors.transparent : colors.surface);

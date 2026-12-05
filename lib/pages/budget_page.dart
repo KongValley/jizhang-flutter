@@ -126,13 +126,10 @@ class _BudgetPageState extends State<BudgetPage> {
 
   void _copyLastMonth(List<Budget> lastBudgets) {
     final store = StoreScope.of(context);
-    if (store.corrupted) {
-      showAppToast(context, '数据文件损坏，当前为只读保护模式', tone: ToastTone.warn);
-      return;
-    }
-    for (final b in lastBudgets) {
-      store.setBudget(widget.month, b.categoryId, b.amount);
-    }
+    if (!guardWritableStore(context, store)) return;
+    store.setBudgets(widget.month, <String, int>{
+      for (final b in lastBudgets) b.categoryId: b.amount,
+    });
     showAppToast(context, '已复制上月预算');
   }
 
@@ -216,8 +213,8 @@ class _BudgetPageState extends State<BudgetPage> {
       ),
       children: <Widget>[
         // 顶部栏
-        SizedBox(
-          height: 50,
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 50),
           child: Row(
             children: <Widget>[
               Expanded(
@@ -1246,7 +1243,7 @@ class _BudgetSheetState extends State<_BudgetSheet> {
           )
         : 0;
 
-    return _sheetBody(
+    return appSheetBody(
       context: context,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1306,44 +1303,6 @@ class _BudgetSheetState extends State<_BudgetSheet> {
   }
 }
 
-/// 弹层内容外层的键盘避让：键盘弹起时整体上移。
-///
-/// [child] 是可滚动的表单主体；[footer]（主按钮等）固定在弹层底部、不随内容滚动，
-/// 键盘弹起时仍然可见。两者之间画一条分隔线。
-Widget _sheetBody({
-  required BuildContext context,
-  required Widget child,
-  Widget? footer,
-}) {
-  final bool pinned = footer != null;
-  return AnimatedPadding(
-    padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-    duration: const Duration(milliseconds: 200),
-    curve: Curves.easeOut,
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        Flexible(
-          child: SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(18, 2, 18, pinned ? 10 : 22),
-            child: child,
-          ),
-        ),
-        if (footer != null)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
-            decoration: BoxDecoration(
-              color: context.colors.surface,
-              border: Border(top: BorderSide(color: context.colors.line)),
-            ),
-            child: footer,
-          ),
-      ],
-    ),
-  );
-}
-
 /* ------------------------------------------------------------------ */
 /* 周期账单编辑弹层                                                      */
 /* ------------------------------------------------------------------ */
@@ -1396,8 +1355,16 @@ class _RecurringSheetState extends State<_RecurringSheet> {
       _intervalCtrl.text = '${math.max(1, rule.interval)}';
       _noteCtrl.text = rule.note;
       _type = rule.type;
-      _categoryId = rule.categoryId;
-      _accountId = rule.accountId;
+      final catExists = store.data.categories.any(
+        (c) => c.id == rule.categoryId && c.type == rule.type,
+      );
+      _categoryId = catExists
+          ? rule.categoryId
+          : (store.activeCategories(rule.type).firstOrNull?.id ?? '');
+      final accExists = store.data.accounts.any((a) => a.id == rule.accountId);
+      _accountId = accExists
+          ? rule.accountId
+          : (store.activeAccounts.firstOrNull?.id ?? '');
       _rule = rule.rule;
       _nextDate = rule.nextDate;
       _endDate = rule.endDate;
@@ -1513,10 +1480,7 @@ class _RecurringSheetState extends State<_RecurringSheet> {
   }
 
   void _save(AppStore store) {
-    if (store.corrupted) {
-      showAppToast(context, '数据文件损坏，当前为只读保护模式', tone: ToastTone.warn);
-      return;
-    }
+    if (!guardWritableStore(context, store)) return;
     final cents = parseAmountText(_amountCtrl.text);
     if (cents <= 0) {
       showAppToast(context, '请输入金额');
@@ -1527,12 +1491,16 @@ class _RecurringSheetState extends State<_RecurringSheet> {
       showAppToast(context, '给这条周期账单起个名字');
       return;
     }
-    if (_categoryId.isEmpty) {
-      showAppToast(context, '请选择分类');
+    final hasCategory = store.data.categories.any(
+      (c) => c.id == _categoryId && c.type == _type,
+    );
+    if (!hasCategory) {
+      showAppToast(context, '请选择可用分类');
       return;
     }
-    if (_accountId.isEmpty) {
-      showAppToast(context, '请选择账户');
+    final hasAccount = store.data.accounts.any((a) => a.id == _accountId);
+    if (!hasAccount) {
+      showAppToast(context, '请选择可用账户');
       return;
     }
     if (_nextDate.isEmpty) {
@@ -1670,7 +1638,7 @@ class _RecurringSheetState extends State<_RecurringSheet> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  _Field(
+                  AppFormField(
                     label: '名称',
                     child: TextField(
                       controller: _nameCtrl,
@@ -1679,10 +1647,11 @@ class _RecurringSheetState extends State<_RecurringSheet> {
                       style: _ts(colors, size: 15),
                       decoration: const InputDecoration(
                         hintText: '例如：房租、视频会员、工资',
+                        counterText: '',
                       ),
                     ),
                   ),
-                  _Field(
+                  AppFormField(
                     label: '类型',
                     child: SegmentedControl<MoneyType>(
                       value: _type,
@@ -1693,14 +1662,14 @@ class _RecurringSheetState extends State<_RecurringSheet> {
                       onChange: _setType,
                     ),
                   ),
-                  _Field(
+                  AppFormField(
                     label: '金额',
                     child: AmountField(
                       controller: _amountCtrl,
                       autofocus: editing == null,
                     ),
                   ),
-                  _Field(
+                  AppFormField(
                     label: '分类',
                     child: draftCats.isEmpty
                         ? Text(
@@ -1728,7 +1697,7 @@ class _RecurringSheetState extends State<_RecurringSheet> {
                             ],
                           ),
                   ),
-                  _Field(
+                  AppFormField(
                     label: '账户',
                     child: accountChoices.isEmpty
                         ? Text(
@@ -1755,7 +1724,7 @@ class _RecurringSheetState extends State<_RecurringSheet> {
                             ],
                           ),
                   ),
-                  _Field(
+                  AppFormField(
                     label: '频率',
                     child: SegmentedControl<RecurrenceRule>(
                       value: _rule,
@@ -1777,7 +1746,7 @@ class _RecurringSheetState extends State<_RecurringSheet> {
                       onChange: (rule) => setState(() => _rule = rule),
                     ),
                   ),
-                  _Field(
+                  AppFormField(
                     label: '每 N $unit',
                     child: Align(
                       alignment: Alignment.centerLeft,
@@ -1796,17 +1765,20 @@ class _RecurringSheetState extends State<_RecurringSheet> {
                             maxLength: 2,
                             textAlign: TextAlign.center,
                             style: _ts(colors, size: 15, tabular: true),
-                            decoration: const InputDecoration(hintText: '1'),
+                            decoration: const InputDecoration(
+                              hintText: '1',
+                              counterText: '',
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                  _Field(
+                  AppFormField(
                     label: '下次日期',
                     child: _DateField(value: _nextDate, onTap: _pickNextDate),
                   ),
-                  _Field(
+                  AppFormField(
                     label: '结束日期（可选）',
                     hint: '留空表示长期有效',
                     child: _DateField(
@@ -1868,14 +1840,17 @@ class _RecurringSheetState extends State<_RecurringSheet> {
                       ),
                     ),
                   ),
-                  _Field(
+                  AppFormField(
                     label: '备注',
                     child: TextField(
                       controller: _noteCtrl,
                       maxLength: 40,
                       textInputAction: TextInputAction.done,
                       style: _ts(colors, size: 15),
-                      decoration: const InputDecoration(hintText: '选填，会写进账单备注'),
+                      decoration: const InputDecoration(
+                        hintText: '选填，会写进账单备注',
+                        counterText: '',
+                      ),
                     ),
                   ),
                 ],
@@ -1905,46 +1880,6 @@ class _RecurringSheetState extends State<_RecurringSheet> {
               ],
             ),
           ),
-        ],
-      ),
-    );
-  }
-}
-
-/// `.field`：标签 + 控件 + 可选提示
-class _Field extends StatelessWidget {
-  const _Field({required this.label, required this.child, this.hint});
-
-  final String label;
-  final Widget child;
-  final String? hint;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.colors;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Text(
-            label,
-            style: _ts(
-              colors,
-              size: 12,
-              weight: FontWeight.w600,
-              color: colors.text3,
-            ),
-          ),
-          const SizedBox(height: 8),
-          child,
-          if (hint != null) ...<Widget>[
-            const SizedBox(height: 8),
-            Text(
-              hint!,
-              style: _ts(colors, size: 11.5, color: colors.text3, height: 1.55),
-            ),
-          ],
         ],
       ),
     );

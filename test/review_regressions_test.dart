@@ -1,9 +1,10 @@
 // 针对 4 路 Code Review 发现的全部 Critical / High 及关键 Medium / Low 缺陷的回归测试。
 import 'dart:io';
-import 'dart:typed_data';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jizhang_app/app.dart';
@@ -15,7 +16,10 @@ import 'package:jizhang_app/core/stats.dart';
 import 'package:jizhang_app/core/storage.dart';
 import 'package:jizhang_app/core/store.dart';
 import 'package:jizhang_app/core/utils.dart';
+import 'package:jizhang_app/pages/balance_view.dart';
 import 'package:jizhang_app/pages/budget_page.dart';
+import 'package:jizhang_app/pages/debt_page.dart';
+import 'package:jizhang_app/pages/home_page.dart';
 import 'package:jizhang_app/pages/quick_add_sheet.dart';
 import 'package:jizhang_app/pages/settings_page.dart';
 import 'package:jizhang_app/pages/stats_page.dart';
@@ -23,6 +27,7 @@ import 'package:jizhang_app/pages/templates_sheets.dart';
 import 'package:jizhang_app/theme/app_theme.dart';
 import 'package:jizhang_app/widgets/charts.dart';
 import 'package:jizhang_app/widgets/common_ui.dart';
+import 'package:jizhang_app/widgets/tab_bar.dart';
 
 class _NoopFileIo implements FileIo {
   @override
@@ -1105,6 +1110,490 @@ void main() {
       expect(find.text('当前处于只读保护模式，请先恢复备份或重置数据'), findsOneWidget);
       expect(corruptStore.data.transactions, isEmpty);
       expect(corruptAdapter.store[storageKey], '{broken');
+      await _settleToasts(tester);
+    });
+  });
+
+  group('主题对比度、图表、导航栏与业务表单新回归测试', () {
+    double channelLuminance(double channel) => channel <= 0.03928
+        ? channel / 12.92
+        : math.pow((channel + 0.055) / 1.055, 2.4).toDouble();
+
+    double luminance(Color c) =>
+        0.2126 * channelLuminance(c.r) +
+        0.7152 * channelLuminance(c.g) +
+        0.0722 * channelLuminance(c.b);
+
+    double contrast(Color a, Color b) {
+      final la = luminance(a);
+      final lb = luminance(b);
+      final hi = math.max(la, lb);
+      final lo = math.min(la, lb);
+      return (hi + 0.05) / (lo + 0.05);
+    }
+
+    test('AppTheme 浅/深色核心前景色与背景满足 WCAG AA (>= 4.5:1)', () {
+      const light = AppColors.light;
+      const dark = AppColors.dark;
+      final darkScheme = AppTheme.dark().colorScheme;
+
+      for (final fg in [
+        light.primary,
+        light.income,
+        light.expense,
+        light.danger,
+        light.warn,
+        light.text3,
+      ]) {
+        expect(contrast(fg, light.surface), greaterThanOrEqualTo(4.5));
+        expect(contrast(fg, light.surface2), greaterThanOrEqualTo(4.5));
+      }
+      for (final stop in AppGradients.primary.colors) {
+        expect(contrast(Colors.white, stop), greaterThanOrEqualTo(4.5));
+      }
+
+      expect(contrast(dark.text3, dark.surface), greaterThanOrEqualTo(4.5));
+      expect(contrast(dark.text3, dark.surface2), greaterThanOrEqualTo(4.5));
+      expect(
+        contrast(darkScheme.onPrimary, darkScheme.primary),
+        greaterThanOrEqualTo(4.5),
+      );
+      expect(
+        contrast(darkScheme.onError, darkScheme.error),
+        greaterThanOrEqualTo(4.5),
+      );
+    });
+
+    testWidgets('AppTabBar 在 1.8x 字体放大下不溢出、禁用态 AppToggle 与极小切片 DonutChart 正常', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      var toggled = false;
+      final store = AppStore(adapter: InMemoryStorageAdapter());
+      addTearDown(store.dispose);
+
+      await tester.pumpWidget(
+        _wrapWithStore(
+          store,
+          Column(
+            children: [
+              Expanded(
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const DonutChart(
+                        total: 1000001,
+                        items: [
+                          BreakdownItem(
+                            id: 'c1',
+                            name: '大项',
+                            icon: 'food',
+                            color: '#4c6fff',
+                            amount: 1000000,
+                            count: 1,
+                            share: 0.999999,
+                          ),
+                          BreakdownItem(
+                            id: 'c2',
+                            name: '极小项',
+                            icon: 'box',
+                            color: '#ef4b5f',
+                            amount: 1,
+                            count: 1,
+                            share: 0.000001,
+                          ),
+                        ],
+                      ),
+                      AppToggle(
+                        value: true,
+                        semanticLabel: '禁用开关',
+                        onChanged: null,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              AppTabBar(
+                tab: TabKey.home,
+                onChange: (_) {},
+                onAdd: ([QuickMode mode = QuickMode.expense]) {},
+                dueCount: 12,
+              ),
+            ],
+          ),
+          textScale: 1.8,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('9+'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('分类占比图')), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('禁用开关'));
+      await tester.pump();
+      expect(toggled, isFalse);
+      final toggleSem = tester.getSemantics(find.bySemanticsLabel('禁用开关'));
+      expect(toggleSem.flagsCollection.isEnabled, ui.Tristate.isFalse);
+    });
+
+    testWidgets('QuickAddSheet 保留 TxType.adjust 调账、关闭键 Enter 不误提交、点金额收回备注焦点', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(420, 860);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final adapter = InMemoryStorageAdapter();
+      final base = seedData();
+      saveData(
+        adapter,
+        base.copyWith(
+          transactions: [
+            LedgerTransaction(
+              id: 'tx-adj',
+              type: TxType.adjust,
+              amount: -5000,
+              categoryId: '',
+              accountId: 'a-bank',
+              note: '对账调减',
+              date: todayKey(),
+              createdAt: 10,
+              updatedAt: 10,
+            ),
+          ],
+        ),
+      );
+      final store = AppStore(adapter: adapter);
+      addTearDown(store.dispose);
+
+      await tester.pumpWidget(
+        _wrapWithStore(
+          store,
+          Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () => showQuickAddSheet(
+                ctx,
+                draft: store.data.transactions.single,
+              ),
+              child: const Text('打开调账'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('打开调账'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('调账'), findsOneWidget);
+      expect(find.text('减少余额'), findsOneWidget);
+      expect(find.text('保存调账'), findsOneWidget);
+
+      // 焦点进备注后，点击金额展示区应收回备注焦点
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus,
+        isTrue,
+      );
+      await tester.tap(find.text('−¥'));
+      await tester.pump();
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus,
+        isFalse,
+      );
+
+      // 聚焦关闭按钮按 Enter 应关闭弹窗而不是保存覆盖
+      final closeBtn = find.byTooltip('关闭');
+      final closeCtx = tester.element(closeBtn);
+      Focus.of(closeCtx).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.text('保存调账'), findsNothing);
+      expect(store.data.transactions.single.amount, -5000);
+      expect(store.data.transactions.single.type, TxType.adjust);
+
+      // 再次打开并改方向保存，类型仍为 TxType.adjust
+      await tester.tap(find.text('打开调账'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('增加余额'));
+      await tester.pump();
+      await tester.tap(find.text('保存调账'));
+      await tester.pumpAndSettle();
+      await _settleToasts(tester);
+
+      final updated = store.data.transactions.single;
+      expect(updated.type, TxType.adjust);
+      expect(updated.amount, 5000);
+      expect(updated.accountId, 'a-bank');
+    });
+
+    testWidgets('HomePage 账户筛选含转入转账，且被筛选账户归档后自动恢复全部显示', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(420, 860);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final today = todayKey();
+      final month = currentMonth();
+      final adapter = InMemoryStorageAdapter();
+      saveData(
+        adapter,
+        seedData().copyWith(
+          transactions: [
+            LedgerTransaction(
+              id: 't-tr',
+              type: TxType.transfer,
+              amount: 8800,
+              categoryId: '',
+              accountId: 'a-cash',
+              toAccountId: 'a-bank',
+              note: '转给银行卡',
+              date: today,
+              createdAt: 20,
+              updatedAt: 20,
+            ),
+            LedgerTransaction(
+              id: 't-cash',
+              type: TxType.expense,
+              amount: 1200,
+              categoryId: 'c-food',
+              accountId: 'a-cash',
+              note: '现金消费',
+              date: today,
+              createdAt: 10,
+              updatedAt: 10,
+            ),
+          ],
+        ),
+      );
+      final store = AppStore(adapter: adapter);
+      addTearDown(store.dispose);
+
+      await tester.pumpWidget(
+        _wrapWithStore(
+          store,
+          HomePage(
+            month: month,
+            onMonthChange: (_) {},
+            onEdit: (_) {},
+            onAdd: ([QuickMode mode = QuickMode.expense]) {},
+            onQuickAdd: (_) {},
+            onManageTemplates: () {},
+            onOpenAchievements: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final bankChip = find.widgetWithText(AppChip, '银行卡');
+      await tester.ensureVisible(bankChip);
+      await tester.pumpAndSettle();
+      await tester.tap(bankChip);
+      await tester.pumpAndSettle();
+      expect(find.text('转给银行卡'), findsOneWidget);
+      expect(find.text('现金消费'), findsNothing);
+
+      // 归档银行卡后，列表自动退出已不存在的筛选而不卡死空状态
+      store.updateAccount('a-bank', archived: true);
+      store.flushSave();
+      await tester.pumpAndSettle();
+      expect(find.text('转给银行卡'), findsOneWidget);
+      expect(find.text('现金消费'), findsOneWidget);
+    });
+
+    testWidgets('ReconcileSheet 空输入禁止清零，输入 0 可正常校准', (tester) async {
+      tester.view.physicalSize = const Size(420, 860);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final adapter = InMemoryStorageAdapter();
+      saveData(
+        adapter,
+        seedData().copyWith(
+          transactions: [
+            LedgerTransaction(
+              id: 't-in',
+              type: TxType.income,
+              amount: 10000,
+              categoryId: 'i-salary',
+              accountId: 'a-cash',
+              note: '底薪',
+              date: todayKey(),
+              createdAt: 1,
+              updatedAt: 1,
+            ),
+          ],
+        ),
+      );
+      final store = AppStore(adapter: adapter);
+      addTearDown(store.dispose);
+
+      await tester.pumpWidget(
+        _wrapWithStore(
+          store,
+          Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () => showReconcileSheet(ctx, initialAccountId: 'a-cash'),
+              child: const Text('校准'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('校准'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), '');
+      await tester.pump();
+      await tester.tap(find.text('保存校准'));
+      await tester.pumpAndSettle();
+      expect(find.text('请填写实际金额'), findsOneWidget);
+      expect(store.data.transactions, hasLength(1));
+
+      await tester.enterText(find.byType(TextField), '0');
+      await tester.pump();
+      await tester.tap(find.text('保存校准'));
+      await tester.pumpAndSettle();
+      await _settleToasts(tester);
+      expect(find.text('保存校准'), findsNothing);
+      final cash = store.data.accounts.firstWhere((a) => a.id == 'a-cash');
+      expect(accountBalance(store.data.transactions, cash), 0);
+    });
+
+    testWidgets('SettingsPage 编辑负债账户切换图标保留负债与负期初欠款，删除分类时编辑保存安全拦截', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(420, 860);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final adapter = InMemoryStorageAdapter();
+      final base = seedData();
+      saveData(
+        adapter,
+        base.copyWith(
+          accounts: [
+            ...base.accounts,
+            const Account(
+              id: 'a-debt',
+              name: '个人借条',
+              kind: AccountKind.other,
+              nature: AccountNature.liability,
+              initialBalance: -12000,
+            ),
+          ],
+          categories: [
+            ...base.categories,
+            const LedgerCategory(
+              id: 'c-temp',
+              name: '临时分类',
+              icon: 'box',
+              color: '#64748b',
+              type: MoneyType.expense,
+            ),
+          ],
+        ),
+      );
+      final store = AppStore(adapter: adapter);
+      addTearDown(store.dispose);
+
+      await tester.pumpWidget(
+        _wrapWithStore(
+          store,
+          SettingsPage(onOpenAchievements: () {}, fileIo: _NoopFileIo()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1) 编辑负债账户并换类型图标
+      await tester.tap(find.text('个人借条'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('银行卡').last);
+      await tester.pump();
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      await _settleToasts(tester);
+
+      final savedAcc = store.data.accounts.firstWhere((a) => a.id == 'a-debt');
+      expect(savedAcc.kind, AccountKind.bank);
+      expect(savedAcc.nature, AccountNature.liability);
+      expect(savedAcc.initialBalance, -12000);
+
+      // 2) 打开分类编辑弹窗后并发删除该分类，点击保存弹出提示且安全关闭
+      await tester.scrollUntilVisible(
+        find.text('支出分类'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('支出分类'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('临时分类'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('临时分类'));
+      await tester.pumpAndSettle();
+
+      store.deleteCategory('c-temp');
+      await tester.pump();
+      await tester.tap(find.text('保存').last);
+      await tester.pumpAndSettle();
+      expect(find.text('该分类已不存在'), findsOneWidget);
+      await _settleToasts(tester);
+    });
+
+    testWidgets('BalanceView 纯负债显示 >100% 负债率；DebtPage 已有还款日未填本金点击保存给提示', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(420, 860);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final adapter = InMemoryStorageAdapter();
+      saveData(
+        adapter,
+        seedData().copyWith(
+          accounts: const [
+            Account(
+              id: 'a-card',
+              name: '招行信用卡',
+              kind: AccountKind.credit,
+              nature: AccountNature.liability,
+              initialBalance: -50000,
+              dueDay: 15,
+            ),
+          ],
+        ),
+      );
+      final store = AppStore(adapter: adapter);
+      addTearDown(store.dispose);
+
+      await tester.pumpWidget(
+        _wrapWithStore(
+          store,
+          SingleChildScrollView(child: BalanceView(month: currentMonth())),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('资产负债率 >100%'), findsOneWidget);
+
+      await tester.pumpWidget(
+        _wrapWithStore(store, const SingleChildScrollView(child: DebtPage())),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('招行信用卡').last,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('招行信用卡').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存计划'));
+      await tester.pumpAndSettle();
+      expect(find.text('还款日已保存'), findsNothing);
+      expect(find.textContaining('请修改还款日'), findsOneWidget);
       await _settleToasts(tester);
     });
   });

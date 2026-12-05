@@ -53,6 +53,7 @@ class _QuickAddContentState extends State<_QuickAddContent> {
   late String _fromId;
   late String _toId;
   late String _date;
+  bool _adjustNegative = false;
   final TextEditingController _noteCtrl = TextEditingController();
   final FocusNode _noteFocus = FocusNode();
   final FocusNode _sheetKeyFocus = FocusNode();
@@ -69,9 +70,7 @@ class _QuickAddContentState extends State<_QuickAddContent> {
     final draft = widget.draft;
 
     if (draft != null) {
-      final txType = draft.type == TxType.transfer || draft.type == TxType.adjust
-          ? TxType.transfer
-          : draft.type;
+      final txType = draft.type;
       final moneyType = txType == TxType.income
           ? MoneyType.income
           : MoneyType.expense;
@@ -88,6 +87,7 @@ class _QuickAddContentState extends State<_QuickAddContent> {
           data.accounts.any((a) => a.id == draft.toAccountId && a.id != from);
 
       _type = txType;
+      _adjustNegative = txType == TxType.adjust && draft.amount < 0;
       _amount = centsToInput(draft.amount.abs());
       _categoryId = catOk ? draft.categoryId : (firstCat?.id ?? '');
       _accountId = from;
@@ -138,12 +138,15 @@ class _QuickAddContentState extends State<_QuickAddContent> {
   }
 
   bool get _isTransfer => _type == TxType.transfer;
+  bool get _isAdjust => _type == TxType.adjust;
   int get _cents => parseAmountText(_amount);
 
   bool get _canSave =>
       _cents > 0 &&
       (_isTransfer
           ? _fromId.isNotEmpty && _toId.isNotEmpty && _fromId != _toId
+          : _isAdjust
+          ? _accountId.isNotEmpty
           : _accountId.isNotEmpty && _categoryId.isNotEmpty);
 
   List<Account> _accountChoices(AppStore store) {
@@ -180,6 +183,10 @@ class _QuickAddContentState extends State<_QuickAddContent> {
             : (choices.where((a) => a.id != from).firstOrNull?.id ?? '');
         _fromId = from;
         _toId = to;
+      } else if (next == TxType.adjust) {
+        _accountId = choices.any((a) => a.id == _accountId)
+            ? _accountId
+            : (choices.firstOrNull?.id ?? '');
       } else {
         final mt = next == TxType.income
             ? MoneyType.income
@@ -214,7 +221,7 @@ class _QuickAddContentState extends State<_QuickAddContent> {
   }
 
   void _runParse(AppStore store) {
-    if (_isTransfer) return;
+    if (_isTransfer || _isAdjust) return;
     final mt = _type == TxType.income ? MoneyType.income : MoneyType.expense;
     final parsed = parseQuickAdd(
       _noteCtrl.text,
@@ -251,22 +258,47 @@ class _QuickAddContentState extends State<_QuickAddContent> {
     final resolvedCatId = catOk
         ? t.categoryId
         : (activeCats.firstOrNull?.id ?? '');
+    final accOk =
+        t.accountId.isNotEmpty && accounts.any((a) => a.id == t.accountId);
+    final resolvedAccountId = accOk
+        ? t.accountId
+        : (accounts.firstOrNull?.id ?? '');
+    final bool catMissing = !catOk && t.categoryId.isNotEmpty;
+    final bool accMissing = !accOk && t.accountId.isNotEmpty;
     setState(() {
       _type = targetType;
       _amount = centsToInput(t.amount);
       _categoryId = resolvedCatId;
-      if (accounts.any((a) => a.id == t.accountId)) {
-        _accountId = t.accountId;
-        _fromId = t.accountId;
+      if ((accOk || accMissing) && resolvedAccountId.isNotEmpty) {
+        _accountId = resolvedAccountId;
+        _fromId = resolvedAccountId;
       }
       _noteCtrl.text = t.note;
     });
-    if (!catOk && t.categoryId.isNotEmpty) {
+    if (catMissing && accMissing) {
+      showAppToast(
+        context,
+        '已套用模板（原分类与账户已归档）',
+        tone: ToastTone.warn,
+      );
+      return;
+    }
+    if (catMissing) {
       showAppToast(
         context,
         resolvedCatId.isNotEmpty
             ? '已套用模板（原分类已归档，已改选默认分类）'
             : '原分类不可用，请先选择分类',
+        tone: ToastTone.warn,
+      );
+      return;
+    }
+    if (accMissing) {
+      showAppToast(
+        context,
+        resolvedAccountId.isNotEmpty
+            ? '已套用模板（原账户已归档，已改选默认账户）'
+            : '原账户不可用，请先选择账户',
         tone: ToastTone.warn,
       );
       return;
@@ -342,6 +374,32 @@ class _QuickAddContentState extends State<_QuickAddContent> {
       return;
     }
     final draft = widget.draft;
+    if (_isAdjust) {
+      if (_cents <= 0) {
+        showAppToast(context, '请先填写调整金额');
+        return;
+      }
+      if (_accountId.isEmpty) {
+        showAppToast(context, '请选择账户');
+        return;
+      }
+      final signedAmount = _adjustNegative ? -_cents : _cents;
+      if (draft != null) {
+        store.updateTransaction(
+          draft.id,
+          type: TxType.adjust,
+          amount: signedAmount,
+          categoryId: '',
+          accountId: _accountId,
+          toAccountId: null,
+          note: _noteCtrl.text.trim(),
+          date: _date,
+        );
+        showAppToast(context, '已保存修改');
+      }
+      Navigator.of(context).pop();
+      return;
+    }
     if (_isTransfer) {
       if (_cents <= 0) {
         showAppToast(context, '请先填写转账金额');
@@ -498,6 +556,10 @@ class _QuickAddContentState extends State<_QuickAddContent> {
     }
     if (event.logicalKey == LogicalKeyboardKey.enter ||
         event.logicalKey == LogicalKeyboardKey.numpadEnter) {
+      final primaryFocus = FocusManager.instance.primaryFocus;
+      if (primaryFocus != null && primaryFocus != _sheetKeyFocus) {
+        return KeyEventResult.ignored;
+      }
       if (_canSave) _submit(store);
       return KeyEventResult.handled;
     }
@@ -516,12 +578,12 @@ class _QuickAddContentState extends State<_QuickAddContent> {
     final moneyType = _type == TxType.income
         ? MoneyType.income
         : MoneyType.expense;
-    final categories = _isTransfer
+    final categories = (_isTransfer || _isAdjust)
         ? const <LedgerCategory>[]
         : data.categories
               .where((c) => c.type == moneyType && !c.archived)
               .toList();
-    final archivedCategory = (draft != null && !_isTransfer)
+    final archivedCategory = (draft != null && !_isTransfer && !_isAdjust)
         ? data.categories
               .where(
                 (c) =>
@@ -534,7 +596,7 @@ class _QuickAddContentState extends State<_QuickAddContent> {
 
     final accountChoices = _accountChoices(store);
 
-    final templates = _isTransfer
+    final templates = (_isTransfer || _isAdjust)
         ? const <QuickTemplate>[]
         : <QuickTemplate>[
             ...data.templates.where((t) => t.type == moneyType),
@@ -552,6 +614,8 @@ class _QuickAddContentState extends State<_QuickAddContent> {
 
     final saveLabel = _isTransfer
         ? '确认转账'
+        : _isAdjust
+        ? '保存调账'
         : draft != null
         ? '保存修改'
         : _type == TxType.expense
@@ -566,6 +630,11 @@ class _QuickAddContentState extends State<_QuickAddContent> {
         MediaQuery.sizeOf(context).height -
         MediaQuery.viewPaddingOf(context).vertical;
     final compact = usableHeight < 880;
+    final double textScale = MediaQuery.textScalerOf(
+      context,
+    ).scale(1.0).clamp(1.0, 2.0);
+    final double categoryTileExtent =
+        (compact ? 68.0 : 76.0) + (textScale - 1.0) * 20.0;
 
     return Focus(
       focusNode: _sheetKeyFocus,
@@ -611,6 +680,13 @@ class _QuickAddContentState extends State<_QuickAddContent> {
                           activeColor: colors.primary,
                           onTap: () => _switchType(TxType.transfer, store),
                         ),
+                        if (draft?.type == TxType.adjust)
+                          _TypePill(
+                            label: '调账',
+                            active: _isAdjust,
+                            activeColor: colors.primary,
+                            onTap: () => _switchType(TxType.adjust, store),
+                          ),
                       ],
                     ),
                   ),
@@ -625,40 +701,46 @@ class _QuickAddContentState extends State<_QuickAddContent> {
             ),
           ),
 
-          // 金额展示
-          Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: 18,
-              vertical: compact ? 2 : 4,
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                Text(
-                  '¥',
-                  style: TextStyle(
-                    color: colors.text3,
-                    fontSize: compact ? 20 : 22,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    _amount.isNotEmpty ? formatAmountInput(_amount) : '0.00',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+          // 金额展示（点击空白区域或数字区可收回备注焦点并恢复小键盘）
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => _sheetKeyFocus.requestFocus(),
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: 18,
+                vertical: compact ? 2 : 4,
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  Text(
+                    '${_isAdjust ? (_adjustNegative ? '−' : '+') : ''}¥',
                     style: TextStyle(
-                      color: _amount.isNotEmpty ? colors.text : colors.text3,
-                      fontSize: compact ? 30 : 34,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.6,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+                      color: _isAdjust
+                          ? (_adjustNegative ? colors.expense : colors.income)
+                          : colors.text3,
+                      fontSize: compact ? 20 : 22,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      _amount.isNotEmpty ? formatAmountInput(_amount) : '0.00',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: _amount.isNotEmpty ? colors.text : colors.text3,
+                        fontSize: compact ? 30 : 34,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.6,
+                        fontFeatures: tabularFigures,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
 
@@ -688,7 +770,9 @@ class _QuickAddContentState extends State<_QuickAddContent> {
                         focusNode: _noteFocus,
                         maxLength: 60,
                         textInputAction: TextInputAction.done,
-                        onSubmitted: (_) => _runParse(store),
+                        onSubmitted: (_) => (_isTransfer || _isAdjust)
+                            ? _noteFocus.unfocus()
+                            : _runParse(store),
                         style: TextStyle(color: colors.text, fontSize: 13.5),
                         decoration: InputDecoration(
                           counterText: '',
@@ -702,6 +786,8 @@ class _QuickAddContentState extends State<_QuickAddContent> {
                           ),
                           hintText: _isTransfer
                               ? '添加备注（可选）'
+                              : _isAdjust
+                              ? '添加调账说明（可选）'
                               : '备注，也可输入“早餐 12”后回车',
                           hintStyle: TextStyle(
                             color: colors.text3,
@@ -711,7 +797,7 @@ class _QuickAddContentState extends State<_QuickAddContent> {
                       ),
                     ),
                   ),
-                  if (!_isTransfer)
+                  if (!_isTransfer && !_isAdjust)
                     Tooltip(
                       message: '快速解析',
                       child: InkWell(
@@ -747,14 +833,6 @@ class _QuickAddContentState extends State<_QuickAddContent> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (_isTransfer) ...[
-                    if (draft != null && draft.type == TxType.adjust)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Text(
-                          '这是余额调整记录，保存后会变为转账。',
-                          style: TextStyle(color: colors.text3, fontSize: 12),
-                        ),
-                      ),
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 14,
@@ -914,6 +992,50 @@ class _QuickAddContentState extends State<_QuickAddContent> {
                         ),
                       ),
                     ],
+                  ] else if (_isAdjust) ...[
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: colors.surface2,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '核对余额生成的调账记录，可调整金额方向或账户。',
+                            style: TextStyle(
+                              color: colors.text2,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          _MetaRow(
+                            label: '方向',
+                            child: Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: [
+                                AppChip(
+                                  label: '增加余额',
+                                  small: true,
+                                  active: !_adjustNegative,
+                                  onTap: () =>
+                                      setState(() => _adjustNegative = false),
+                                ),
+                                AppChip(
+                                  label: '减少余额',
+                                  small: true,
+                                  active: _adjustNegative,
+                                  onTap: () =>
+                                      setState(() => _adjustNegative = true),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ] else ...[
                     // 推荐/已保存模板条
                     if (_type == TxType.expense && templates.isNotEmpty) ...[
@@ -985,7 +1107,7 @@ class _QuickAddContentState extends State<_QuickAddContent> {
                               crossAxisCount: 4,
                               mainAxisSpacing: compact ? 6 : 8,
                               crossAxisSpacing: 8,
-                              mainAxisExtent: compact ? 68 : 76,
+                              mainAxisExtent: categoryTileExtent,
                             ),
                         children: [
                           if (archivedCategory != null)
@@ -1212,12 +1334,16 @@ class _TypePill extends StatelessWidget {
                   ),
                   const SizedBox(width: 4),
                 ],
-                Text(
-                  label,
-                  style: TextStyle(
-                    color: active ? activeColor : colors.text3,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: active ? activeColor : colors.text3,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ],
@@ -1295,6 +1421,7 @@ class _CategoryPickTile extends StatelessWidget {
                   color: selected ? colors.primary : colors.text2,
                   fontSize: 11.5,
                   fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  height: 1.3,
                 ),
               ),
             ],

@@ -19,19 +19,7 @@ import '../widgets/charts.dart';
 import '../widgets/common_ui.dart';
 
 const List<String> _weekHead = <String>['一', '二', '三', '四', '五', '六', '日'];
-const List<FontFeature> _tabular = <FontFeature>[
-  FontFeature.tabularFigures(),
-];
-
-/// 四舍五入的整数除法（金额都是非负整数「分」）
-int _roundDiv(int value, int divisor) {
-  if (divisor <= 0) return 0;
-  return (2 * value + divisor) ~/ (2 * divisor);
-}
-
-/// 百分比（四舍五入到整数）
-int _roundPct(int part, int whole) =>
-    whole <= 0 ? 0 : _roundDiv(part * 100, whole);
+const List<FontFeature> _tabular = tabularFigures;
 
 class FlowView extends StatefulWidget {
   const FlowView({super.key, required this.month, required this.onOpenRecap});
@@ -45,9 +33,84 @@ class FlowView extends StatefulWidget {
   State<FlowView> createState() => _FlowViewState();
 }
 
+class _FlowMonthSnapshot {
+  const _FlowMonthSnapshot({
+    required this.data,
+    required this.month,
+    required this.monthTx,
+    required this.summary,
+    required this.trendData,
+    required this.comparisons,
+    required this.heatmap,
+    required this.fixed,
+    required this.annual,
+    required this.prevSummary,
+    required this.catMap,
+  });
+
+  final AppData data;
+  final String month;
+  final List<LedgerTransaction> monthTx;
+  final Summary summary;
+  final List<TrendPoint> trendData;
+  final List<PeriodCompare> comparisons;
+  final HeatmapData heatmap;
+  final FixedExpenseResult fixed;
+  final AnnualSummary annual;
+  final Summary prevSummary;
+  final Map<String, LedgerCategory> catMap;
+}
+
 class _FlowViewState extends State<FlowView> {
   MoneyType _type = MoneyType.expense;
   String? _selectedCategory;
+  _FlowMonthSnapshot? _cached;
+
+  _FlowMonthSnapshot _resolveMonthSnapshot(AppData data, String month) {
+    final prev = _cached;
+    if (prev != null && identical(prev.data, data) && prev.month == month) {
+      return prev;
+    }
+    final List<LedgerTransaction> monthTx = txInMonth(data.transactions, month);
+    final Summary summary = summarize(monthTx);
+    final List<TrendPoint> trendData = trend(data.transactions, month, 6);
+    final List<PeriodCompare> comparisons = periodComparison(
+      data.transactions,
+    );
+    final HeatmapData heatmap = expenseHeatmap(data.transactions, month);
+    final FixedExpenseResult fixed = fixedExpenses(
+      data.transactions,
+      data.categories,
+      month,
+      months: 6,
+    );
+    final AnnualSummary annual = annualSummary(
+      data.transactions,
+      data.categories,
+      month,
+    );
+    final Summary prevSummary = summarize(
+      txInMonth(data.transactions, addMonths(month, -1)),
+    );
+    final Map<String, LedgerCategory> catMap = {
+      for (final LedgerCategory c in data.categories) c.id: c,
+    };
+    final next = _FlowMonthSnapshot(
+      data: data,
+      month: month,
+      monthTx: monthTx,
+      summary: summary,
+      trendData: trendData,
+      comparisons: comparisons,
+      heatmap: heatmap,
+      fixed: fixed,
+      annual: annual,
+      prevSummary: prevSummary,
+      catMap: catMap,
+    );
+    _cached = next;
+    return next;
+  }
 
   @override
   void didUpdateWidget(covariant FlowView oldWidget) {
@@ -79,47 +142,33 @@ class _FlowViewState extends State<FlowView> {
     final MoneyType type = _type;
     final String typeLabel = type == MoneyType.expense ? '支出' : '收入';
 
-    final List<LedgerTransaction> monthTx = txInMonth(
-      data.transactions,
-      month,
-    );
-    final Summary summary = summarize(monthTx);
+    final _FlowMonthSnapshot snap = _resolveMonthSnapshot(data, month);
+    final List<LedgerTransaction> monthTx = snap.monthTx;
+    final Summary summary = snap.summary;
     final List<BreakdownItem> items = breakdown(
       monthTx,
       data.categories,
       type,
     );
     final List<BreakdownItem> displayItems = topWithRest(items, 6);
-    final List<TrendPoint> trendData = trend(data.transactions, month, 6);
-    final List<PeriodCompare> comparisons = periodComparison(
-      data.transactions,
-    );
-    final HeatmapData heatmap = expenseHeatmap(data.transactions, month);
-    final FixedExpenseResult fixed = fixedExpenses(
-      data.transactions,
-      data.categories,
-      month,
-      months: 6,
-    );
-    final AnnualSummary annual = annualSummary(
-      data.transactions,
-      data.categories,
-      month,
-    );
+    final List<TrendPoint> trendData = snap.trendData;
+    final List<PeriodCompare> comparisons = snap.comparisons;
+    final HeatmapData heatmap = snap.heatmap;
+    final FixedExpenseResult fixed = snap.fixed;
+    final AnnualSummary annual = snap.annual;
 
     final int total = type == MoneyType.expense
         ? summary.expense
         : summary.income;
     final int count = items.fold(0, (int s, BreakdownItem i) => s + i.count);
-    final int avg = _roundDiv(total, count);
+    final int avg = roundDiv(total, count);
     final ({int elapsed, int total, int left}) progress = monthProgress(month);
     final int elapsedDays = progress.elapsed > 0
         ? progress.elapsed
         : progress.total;
-    final int daily = _roundDiv(total, math.max(1, elapsedDays));
+    final int daily = roundDiv(total, math.max(1, elapsedDays));
 
-    final String prevMonth = addMonths(month, -1);
-    final Summary prev = summarize(txInMonth(data.transactions, prevMonth));
+    final Summary prev = snap.prevSummary;
     final int prevValue = type == MoneyType.expense
         ? prev.expense
         : prev.income;
@@ -130,9 +179,7 @@ class _FlowViewState extends State<FlowView> {
       if (t.type != type.toTxType) continue;
       if (biggest == null || t.amount > biggest.amount) biggest = t;
     }
-    final Map<String, LedgerCategory> catMap = {
-      for (final LedgerCategory c in data.categories) c.id: c,
-    };
+    final Map<String, LedgerCategory> catMap = snap.catMap;
     final LedgerCategory? biggestCat = biggest == null
         ? null
         : catMap[biggest.categoryId];
@@ -173,7 +220,7 @@ class _FlowViewState extends State<FlowView> {
             children: <Widget>[
               Row(
                 children: <Widget>[
-                  const Expanded(child: _CardTitle('分类占比')),
+                  const Expanded(child: AppCardTitle('分类占比')),
                   const SizedBox(width: 10),
                   SegmentedControl<MoneyType>(
                     dense: true,
@@ -325,15 +372,16 @@ class _FlowViewState extends State<FlowView> {
             children: <Widget>[
               Row(
                 children: <Widget>[
-                  Expanded(child: _CardTitle('近 6 个月$typeLabel趋势')),
+                  Expanded(child: AppCardTitle('近 6 个月$typeLabel趋势')),
                   const SizedBox(width: 10),
-                  _InlineLegend(
-                    entries: <_LegendEntry>[
-                      _LegendEntry(
-                        type == MoneyType.expense
+                  AppInlineLegend(
+                    entries: <({String label, Color color, bool dashed})>[
+                      (
+                        label: typeLabel,
+                        color: type == MoneyType.expense
                             ? colors.chartExpense
                             : colors.chartIncome,
-                        typeLabel,
+                        dashed: false,
                       ),
                     ],
                   ),
@@ -344,7 +392,7 @@ class _FlowViewState extends State<FlowView> {
               const SizedBox(height: 10),
               Text(
                 '${monthLabel(month)}$typeLabel ${yuan(total, decimals: 0)}，'
-                '${prevValue == 0 ? '上月无记录' : '比上月${diff >= 0 ? '多' : '少'} ${yuan(diff.abs(), decimals: 0)}（${_roundPct(diff.abs(), prevValue)}%）'}',
+                '${prevValue == 0 ? '上月无记录' : '比上月${diff >= 0 ? '多' : '少'} ${yuan(diff.abs(), decimals: 0)}（${roundPct(diff.abs(), prevValue)}%）'}',
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: _faintStyle(colors, fontSize: 11.5, height: 1.6),
@@ -372,7 +420,7 @@ class _FlowViewState extends State<FlowView> {
                           ),
                           const SizedBox(width: 6),
                           Expanded(
-                            child: _CardTitle('${selected.name}趋势'),
+                            child: AppCardTitle('${selected.name}趋势'),
                           ),
                         ],
                       ),
@@ -422,7 +470,7 @@ String _categoryTrendFoot(List<CategoryTrendPoint> trend) {
   final String base = '本月 ${smartYuan(cur)} · 上月 ${smartYuan(last)}';
   if (cur == 0) return base;
   final int sum = trend.fold(0, (int s, CategoryTrendPoint p) => s + p.amount);
-  return '$base · 近 6 个月月均 ${smartYuan(_roundDiv(sum, trend.length))}';
+  return '$base · 近 6 个月月均 ${smartYuan(roundDiv(sum, trend.length))}';
 }
 
 TextStyle _faintStyle(
@@ -441,121 +489,6 @@ TextStyle _faintStyle(
 /* ------------------------------------------------------------------ */
 /* 卡片零件                                                             */
 /* ------------------------------------------------------------------ */
-
-/// `.card__title`
-class _CardTitle extends StatelessWidget {
-  const _CardTitle(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Text(
-      text,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        color: context.colors.text,
-        fontSize: 15,
-        fontWeight: FontWeight.w600,
-        letterSpacing: -0.15,
-        height: 1.35,
-      ),
-    );
-  }
-}
-
-/// `.inline-legend`
-class _LegendEntry {
-  const _LegendEntry(this.color, this.label);
-
-  final Color color;
-  final String label;
-}
-
-class _InlineLegend extends StatelessWidget {
-  const _InlineLegend({required this.entries});
-
-  final List<_LegendEntry> entries;
-
-  @override
-  Widget build(BuildContext context) {
-    final AppColors colors = context.colors;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        for (var i = 0; i < entries.length; i++) ...<Widget>[
-          if (i > 0) const SizedBox(width: 10),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Container(
-                width: 7,
-                height: 7,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: entries[i].color,
-                ),
-              ),
-              const SizedBox(width: 4),
-              Text(
-                entries[i].label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: colors.text3, fontSize: 11),
-              ),
-            ],
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-/// 一条虚线分隔线（CSS `border-bottom: 1px dashed`）。
-class _DashedLine extends StatelessWidget {
-  const _DashedLine();
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 1,
-      width: double.infinity,
-      child: CustomPaint(
-        painter: _DashedLinePainter(color: context.colors.line),
-      ),
-    );
-  }
-}
-
-class _DashedLinePainter extends CustomPainter {
-  _DashedLinePainter({required this.color});
-
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final Paint paint = Paint()
-      ..color = color
-      ..strokeWidth = 1;
-    const double dash = 4;
-    const double gap = 3;
-    final double y = size.height / 2;
-    double x = 0;
-    while (x < size.width) {
-      canvas.drawLine(
-        Offset(x, y),
-        Offset(math.min(x + dash, size.width), y),
-        paint,
-      );
-      x += dash + gap;
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _DashedLinePainter oldDelegate) =>
-      oldDelegate.color != color;
-}
 
 /// `.icon-btn.icon-btn--sm`：卡片标题右侧的小图标按钮。
 class _SmallIconButton extends StatelessWidget {
@@ -822,7 +755,7 @@ class _LegendRow extends StatelessWidget {
           ),
         ),
         if (isOn) _InlineTrend(name: item.name, trend: trend, color: color),
-        if (!isLast) const _DashedLine(),
+        if (!isLast) const DashedLine(),
       ],
     );
 
@@ -898,7 +831,7 @@ class _InlineTrend extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        const _DashedLine(),
+        const DashedLine(),
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 8, 4, 2),
           child: Column(
@@ -965,7 +898,7 @@ class _CompareCard extends StatelessWidget {
         children: <Widget>[
           Row(
             children: <Widget>[
-              const Expanded(child: _CardTitle('时段对比')),
+              const Expanded(child: AppCardTitle('时段对比')),
               const SizedBox(width: 8),
               Text(
                 '支出',
@@ -1117,7 +1050,7 @@ class _CompareRow extends StatelessWidget {
             ],
           ),
         ),
-        if (!isLast) const _DashedLine(),
+        if (!isLast) const DashedLine(),
       ],
     );
   }
@@ -1276,7 +1209,7 @@ class _HeatmapCard extends StatelessWidget {
         children: <Widget>[
           Row(
             children: <Widget>[
-              const Expanded(child: _CardTitle('每日支出热力')),
+              const Expanded(child: AppCardTitle('每日支出热力')),
               const SizedBox(width: 6),
               Text(
                 monthLabel(month),
@@ -1294,7 +1227,7 @@ class _HeatmapCard extends StatelessWidget {
           ),
           const SizedBox(height: 2),
           Text(
-            '日均 ${smartYuan(_roundDiv(heatmap.total, heatmap.activeDays))} · 最忙的一天 $worstText · 记账 ${heatmap.activeDays} 天',
+            '日均 ${smartYuan(roundDiv(heatmap.total, heatmap.activeDays))} · 最忙的一天 $worstText · 记账 ${heatmap.activeDays} 天',
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: _faintStyle(colors),
@@ -1458,7 +1391,7 @@ class _FixedCard extends StatelessWidget {
         children: <Widget>[
           Row(
             children: <Widget>[
-              const Expanded(child: _CardTitle('固定支出')),
+              const Expanded(child: AppCardTitle('固定支出')),
               const SizedBox(width: 6),
               Text(
                 '近 ${fixed.monthsUsed} 个月',
@@ -1607,7 +1540,7 @@ class _FixedRow extends StatelessWidget {
             ],
           ),
         ),
-        if (!isLast) const _DashedLine(),
+        if (!isLast) const DashedLine(),
       ],
     );
   }
@@ -1634,7 +1567,7 @@ class _AnnualCard extends StatelessWidget {
         children: <Widget>[
           Row(
             children: <Widget>[
-              Expanded(child: _CardTitle('${annual.year} 年度总结')),
+              Expanded(child: AppCardTitle('${annual.year} 年度总结')),
               const SizedBox(width: 6),
               Text(
                 '${annual.monthsRecorded} 个月有记账',
