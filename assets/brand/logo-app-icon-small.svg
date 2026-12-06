@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">记账本 Small-Size App Icon (16-24px Optimized)</title>
+  <defs>
+    <linearGradient id="bgObsidianS" gradientUnits="userSpaceOnUse" x1="16" y1="8" x2="240" y2="248">
+      <stop offset="0" stop-color="#19203A"/>
+      <stop offset="1" stop-color="#0B0E1B"/>
+    </linearGradient>
+    <linearGradient id="arcIndigoS" gradientUnits="userSpaceOnUse" x1="136" y1="42" x2="214" y2="120">
+      <stop offset="0" stop-color="#5B7BFF"/>
+      <stop offset="1" stop-color="#8B5CF6"/>
+    </linearGradient>
+  </defs>
+  <g id="tile">
+    <rect x="0" y="0" width="256" height="256" rx="58" fill="url(#bgObsidianS)"/>
+  </g>
+  <g id="symbol">
+    <path fill="#F8FAFC" d="M198 136 A78 78 0 1 1 120 58 V94 A42 42 0 1 0 162 136 Z"/>
+    <path fill="url(#arcIndigoS)" d="M136 42 A78 78 0 0 1 214 120 H178 A42 42 0 0 0 136 78 Z"/>
+    <circle cx="120" cy="136" r="22" fill="#34D399"/>
+  </g>
+</svg>

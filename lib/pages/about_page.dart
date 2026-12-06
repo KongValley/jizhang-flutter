@@ -484,17 +484,7 @@ class _AppInfoCard extends StatelessWidget {
         children: <Widget>[
           Row(
             children: <Widget>[
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: colors.primarySoft,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Center(
-                  child: AppIcon('receipt', size: 20, color: colors.primary),
-                ),
-              ),
+              const BrandMark(size: 40),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(

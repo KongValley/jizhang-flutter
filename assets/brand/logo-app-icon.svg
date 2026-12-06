@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">记账本 App Icon (Precision Orbit)</title>
+  <defs>
+    <linearGradient id="bgObsidian" gradientUnits="userSpaceOnUse" x1="16" y1="8" x2="240" y2="248">
+      <stop offset="0" stop-color="#19203A"/>
+      <stop offset="1" stop-color="#0B0E1B"/>
+    </linearGradient>
+    <linearGradient id="arcIndigo" gradientUnits="userSpaceOnUse" x1="134" y1="48" x2="208" y2="122">
+      <stop offset="0" stop-color="#4F74FF"/>
+      <stop offset="1" stop-color="#8B5CF6"/>
+    </linearGradient>
+  </defs>
+  <g id="tile">
+    <rect x="0" y="0" width="256" height="256" rx="58" fill="#273154"/>
+    <rect x="2.5" y="2.5" width="251" height="251" rx="55.5" fill="url(#bgObsidian)"/>
+  </g>
+  <g id="symbol">
+    <path fill="#F8FAFC" d="M194 134 A72 72 0 1 1 122 62 V94 A40 40 0 1 0 162 134 Z"/>
+    <path fill="url(#arcIndigo)" d="M134 50 A72 72 0 0 1 206 122 H174 A40 40 0 0 0 134 82 Z"/>
+    <circle cx="122" cy="134" r="20" fill="#34D399"/>
+  </g>
+</svg>

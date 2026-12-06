@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">记账本 Color Symbol (Precision Orbit)</title>
+  <defs>
+    <linearGradient id="arcIndigo" gradientUnits="userSpaceOnUse" x1="136" y1="26" x2="232" y2="122">
+      <stop offset="0" stop-color="#3E5CE6"/>
+      <stop offset="1" stop-color="#7C5CFF"/>
+    </linearGradient>
+  </defs>
+  <g id="symbol">
+    <path fill="#141926" d="M214 136 A94 94 0 1 1 120 42 V84 A52 52 0 1 0 172 136 Z"/>
+    <path fill="url(#arcIndigo)" d="M136 26 A94 94 0 0 1 230 120 H188 A52 52 0 0 0 136 68 Z"/>
+    <circle cx="120" cy="136" r="26" fill="#10B981"/>
+  </g>
+</svg>

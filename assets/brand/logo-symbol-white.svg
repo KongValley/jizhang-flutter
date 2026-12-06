@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">记账本 Reversed White Symbol (Optically Thinned)</title>
+  <g id="symbol" fill="#FFFFFF">
+    <path d="M213 136 A93 93 0 1 1 120 43 V83 A53 53 0 1 0 173 136 Z"/>
+    <path d="M136 27 A93 93 0 0 1 229 120 H189 A53 53 0 0 0 136 67 Z"/>
+    <circle cx="120" cy="136" r="25"/>
+  </g>
+</svg>

@@ -259,27 +259,33 @@ class AppIcon extends StatelessWidget {
 }
 
 const String _brandSvg =
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">'
     '<defs>'
-    '<linearGradient id="brandMarkGradient" x1="0" y1="0" x2="1" y2="1">'
-    '<stop offset="0" stop-color="#4c6fff"/>'
-    '<stop offset="1" stop-color="#8b5cf6"/>'
+    '<linearGradient id="bgObsidian" gradientUnits="userSpaceOnUse" '
+    'x1="16" y1="8" x2="240" y2="248">'
+    '<stop offset="0" stop-color="#19203A"/>'
+    '<stop offset="1" stop-color="#0B0E1B"/>'
+    '</linearGradient>'
+    '<linearGradient id="arcIndigo" gradientUnits="userSpaceOnUse" '
+    'x1="134" y1="48" x2="208" y2="122">'
+    '<stop offset="0" stop-color="#4F74FF"/>'
+    '<stop offset="1" stop-color="#8B5CF6"/>'
     '</linearGradient>'
     '</defs>'
-    '<rect width="100" height="100" rx="23" fill="url(#brandMarkGradient)"/>'
-    '<g stroke="#fff" stroke-width="8.5" stroke-linecap="round" '
-    'stroke-linejoin="round" fill="none">'
-    '<path d="M30 26 L50 47 L70 26"/>'
-    '<path d="M50 47 L50 77"/>'
-    '<path d="M34 55 H66"/>'
-    '<path d="M36 65 H64"/>'
-    '</g>'
+    '<rect x="0" y="0" width="256" height="256" rx="58" fill="#273154"/>'
+    '<rect x="2.5" y="2.5" width="251" height="251" rx="55.5" '
+    'fill="url(#bgObsidian)"/>'
+    '<path fill="#F8FAFC" '
+    'd="M194 134 A72 72 0 1 1 122 62 V94 A40 40 0 1 0 162 134 Z"/>'
+    '<path fill="url(#arcIndigo)" '
+    'd="M134 50 A72 72 0 0 1 206 122 H174 A40 40 0 0 0 134 82 Z"/>'
+    '<circle cx="122" cy="134" r="20" fill="#34D399"/>'
     '</svg>';
 
-/// 应用 Logo：蓝紫渐变圆角方块 + 白色 ¥（`BrandMark.tsx`）。
+/// 应用 Logo：平衡切环（Precision Orbit）—— 暗夜墨蓝圆角方块 + 45° 错位蓝紫象限与薄荷绿核心。
 ///
-/// 网页版的 `.brand__logo` 还给了 26px 下 8px 的圆角裁切和一圈淡蓝色光晕，这里一并还原；
-/// 光晕只画在布局盒之外，不占位。
+/// 矢量母版位于 `assets/brand/logo-app-icon.svg`，与 Android / Windows 启动图标完全统一；
+/// 浅色主题带轻盈投影，深色主题保留微妙冷蓝边缘反光以清晰分离背景。
 class BrandMark extends StatelessWidget {
   const BrandMark({super.key, this.size = 26});
 
@@ -287,16 +293,18 @@ class BrandMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final double radius = size * 8 / 26;
+    final bool isDark = context.colors.isDark;
+    final double radius = size * 58 / 256;
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(radius),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF4C6FFF).withValues(alpha: 0.8),
-            offset: const Offset(0, 5),
-            blurRadius: cssBlur(12),
-            spreadRadius: -5,
+            color: (isDark ? const Color(0xFF4F74FF) : const Color(0xFF141926))
+                .withValues(alpha: isDark ? 0.28 : 0.24),
+            offset: const Offset(0, 4),
+            blurRadius: cssBlur(10),
+            spreadRadius: -3,
           ),
         ],
       ),
